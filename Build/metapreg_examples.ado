@@ -445,3 +445,45 @@ program define metapreg_example_two_three_two
 			
 	restore
 end
+//3.1 Within- and between-study associations (simulated IPD): the ecological fallacy
+program define metapreg_example_three_one
+	preserve
+	local cmd "metapreg"
+	
+	clear
+	set seed 2026
+	//10 studies, mean age 24-35 years; little spread of age within a study (SD 2 years)
+	set obs 10
+	gen study = "Study " + string(_n, "%02.0f")
+	gen meanage = 24 + 1.2*(_n - 1)
+	//study baseline risk: lower in the studies of older women (log odds -0.20 per year of study mean age)
+	gen double base = -2.2 - 0.20*(meanage - 29) + rnormal(0, 0.25)
+	expand 300
+	//within each study the risk increases with age (log odds +0.10 per year: OR 1.65 per 5 years)
+	gen age = round(meanage + rnormal(0, 2))
+	gen ptd = runiform() < invlogit(base + 0.10*(age - meanage))
+	drop base meanage
+	label var age "Age (years)"
+	label var ptd "Preterm delivery"
+	
+	di _n as txt "(a) Aggregate data: events, women and mean age per study (only the between-study association)"
+	di as txt ". preserve"
+	di as txt ". collapse (sum) ptd (count) n = ptd (mean) age, by(study)"
+	di as txt ". metapreg ptd n age, studyid(study) at(age = (25 30 35)) sumtable(or) nograph"
+	tempfile ipddata
+	qui save `ipddata'
+	collapse (sum) ptd (count) n = ptd (mean) age, by(study)
+	`cmd' ptd n age, studyid(study) at(age = (25 30 35)) sumtable(or) nograph
+	qui use `ipddata', clear
+	
+	di _n as txt "(b) Individual data, age not split: one coefficient, a mixture of the within and between associations"
+	di as txt ". metapreg ptd age, studyid(study) ipd nosplit at(age = (25 30 35)) sumtable(or) nograph"
+	`cmd' ptd age, studyid(study) ipd nosplit at(age = (25 30 35)) sumtable(or) nograph
+	
+	di _n as txt "(c) Individual data, age split (default): agewithin = the association for an individual"
+	di as txt ". metapreg ptd age, studyid(study) ipd at(age = (25 30 35)) sumtable(or) nograph progress"
+	`cmd' ptd age, studyid(study) ipd at(age = (25 30 35)) sumtable(or) nograph progress
+	
+	di _n as txt "Truth: within OR 1.65 per 5 years (risk increases with age); between OR 0.37 per 5 years of study mean age"
+	restore
+end

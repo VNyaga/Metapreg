@@ -7,6 +7,8 @@ d in a forest plot. The population-averaged estimates are obtained from the bino
 d the logistic-normal random, or the beta-binomial model. 
 d One or more covariates are allowed into 
 d the model to explain heterogeneity in the proportions. 
+d Aggregate data and individual participant data (IPD) are supported; with IPD, 
+d individual-level covariates are split into within- and between-study effects. 
 d With paired data, a model with two additive components of variance can be fitted. 
 d One component represents variance within the units, the other variance between units. 
 d Furthermore, a forest plot of relative metrics can also be presented.
@@ -22,18 +24,22 @@ d KW: binomial
 d KW: beta-binomial 
 d KW: frequentist estimation
 d KW: Bayesian estimation
+d KW: individual participant data
 d
 d Requires: Stata version 14
 d
-d Distribution-Date: 20250701
+d Distribution-Date: 20261210
 d
 d Author: Victoria N Nyaga, Belgian Cancer Center/Unit of Cancer Epidemiology, Brussels
 d Support: email Victoria.NyawiraNyaga@sciensano.be
 d 
 f lmetapreg.mlib
-f metapreg.ado	
+f metapreg.ado
+f metapreg1.ado
 f metapreg.sthlp
 f metapreg_examples.ado
+f armcentre.ado
+f armcentre.sthlp
 f bender2018fig2.dta
 f hemkens2016analysis18.dta
 f repro.dta

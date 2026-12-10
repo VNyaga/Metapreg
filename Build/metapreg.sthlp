@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 4.0.0 05Nov2024}{...}
+{* *! version 5.0.0 10Dec2026}{...}
 {viewerdialog metapreg "dialog metapreg"}{...}
 {vieweralsosee "[ME] meqrlogit" "help meqrlogit"}{...}
 {vieweralsosee "[ME] meqrlogit" "mansection ME meqrlogit"}{...}
@@ -15,6 +15,8 @@
 {vieweralsosee "" "--"}{...}
 {vieweralsosee "[R] bayesmh" "help bayesmh"}{...}
 {vieweralsosee "[R] bayesmh" "mansection R bayesmh"}{...}
+{vieweralsosee "" "--"}{...}
+{vieweralsosee "armcentre" "help armcentre"}{...}
 {viewerjumpto "Syntax" "metapreg##syntax"}{...}
 {viewerjumpto "Menu" "metapreg##menu"}{...}
 {viewerjumpto "Description" "metapreg##description"}{...}
@@ -44,15 +46,30 @@
 {it:{depvars}} has the form {cmd: n N} in a {cmd: general/comparative/abnetwork} meta-analyses, {cmd: a b c d} in matched({cmd:mpair/mcbnetwork}) studies, and {cmd: ab ac N} in {cmd:pcbnetwork} studies.{p_end}
 
 {p 8 8 2}
+{it:{depvars}} is a single 0/1 outcome with {opt ipd} (one row per individual); see {help metapreg##ipd:IPD}.{p_end}
+
+{p 8 8 2}
 {it:studyid} is a variable identifying each study. The identifiers should be {cmd:unique} in a {cmd:general} meta-analysis.{p_end}
 	
 {p 8 8 2}
-{it:{indepvars}} must be {cmd:labeled numeric} or {cmd:string} for categorical variables and {cmd:numeric} for continuous variables. Depending on the design of the analysis, 
+Without a prefix, {it:{indepvars}} that are {cmd:labeled numeric} or {cmd:string} are categorical and other {cmd:numeric} variables continuous; the prefixes {cmd:i.} and {cmd:c.} override this (see factor-variable notation below). Depending on the design of the analysis, 
 there are {cmd:required} and {cmd:optional} covariates. The {cmd:required} covariates are as follows;
 
 {p 12 12 2}
 The first covariate must be a binary variable in {cmd: comparative} analysis, and a multi-category variable (with at least 2 levels) in {cmd: abnetwork} meta-analysis. 
 In {cmd:mcbnetwork} or {cmd:pcbnetwork} studies, the first two covariates must be; {it: index} variable (multi-category; with at least 2 levels) and the {it:comparator} variable.
+
+{p 8 8 2}
+{it:indepvars} may use factor-variable notation: {cmd:i.}{it:var} declares a categorical covariate (an unlabelled 
+numeric variable is given a value label with its values), {cmd:c.}{it:var} a continuous one whatever its value label, 
+and {cmd:ib}{it:#}{cmd:.}{it:var}, {cmd:ib(first).}{it:var} or {cmd:ib(last).}{it:var} sets the base level of a 
+categorical covariate (the level the RR, OR and RD are against; also the comparator of {cmd:design(comparative)}). 
+Interactions are requested with {opt interaction}, not with {cmd:#}. A NOTE flags an unlabelled numeric covariate 
+with few integer values, which may be meant as categorical.{p_end}
+
+{p 8 8 2}
+{cmd:metapreg, replay} [{cmd:using(}{it:filename}{cmd:)}] [{it:display options}] shows the tables and plots of an 
+earlier run again without refitting; see {help metapreg##replay:Replay}.{p_end}
 
 {p 8 8 2}
 {cmd:The variable names and the category names should not contain underscores}.{p_end}
@@ -65,6 +82,9 @@ In {cmd:mcbnetwork} or {cmd:pcbnetwork} studies, the first two covariates must b
 from binomial data in the frequentist and bayesian framework. 
 The binomial distribution is used to model the within-study variability ({help metapreg##Hamza2008:Hamza et al. 2008}). 
 The weighting is implicit and proportional to the study size and within-study variance. 
+
+{pstd}
+The study weights in the tables and forest plots are retrieved from the fitted logistic regression model ({help metapreg##NA2024:Nyaga and Arbyn 2024}). The weight of study {it:j} is proportional to {it:N_j*p_j*(1 - p_j)}, the inverse of the pseudo-variance in the normal approximation to the binomial log-likelihood of the study ({help metapreg##GCSDVR2013:Gelman et al. 2013}, pp. 410-411), evaluated at the model-based proportion (in a random-effects model, the shrunken study-specific proportion). It measures the information the study carries about its own proportion. For a comparison of two arms (odds ratio, risk ratio or risk difference), the pseudo-variances of the arms add, and the weight of the study is {it:1/(1/w_0j + 1/w_1j)}, rescaled to sum to 100; it is limited by the less informative arm. The between-study variance is not added to the within-study variance: in the hierarchical model it enters as prior information, not as extra variability of the observed data. The weights therefore differ from the inverse-variance random-effects weights {it:1/(v_j + tau2)} of two-stage meta-analysis, and a large study keeps a large weight even when heterogeneity is substantial. The weights are descriptive: the estimates are obtained by maximizing the binomial likelihood, not by weighted averaging.
 
 {pstd}
 The program fits a fixed, random-effects, or a mixed-effects model 
@@ -81,6 +101,9 @@ When there are no covariates, heterogeneity is quantified using the I-squared me
 {pstd}
 The command requires {cmd:Stata 14.1} or later versions. {cmd:Stata 16.1} or later versions is required to perform the bayesian analysis.
 
+{pstd}
+Version 4.0.0 of the command is kept as {cmd:metapreg1} (same syntax), to reproduce earlier analyses.
+
 {marker options_table}{...}
 {synoptset 30 tabbed}{...}
 {synopthdr}
@@ -96,6 +119,10 @@ default is {cmd:design(general)}. {help metapreg##design_options:designopts} are
 {synopt :{opt infe:rence(frequentist|bayesian)}}specificies the inferential approach; the default is {cmd:inference(frequentist)}.
 
 {synopt :{opt bwd(pathdir)}} specificies the working directory to save the bayesian MCMC estimates{p_end}
+
+{synopt :{opt nohc:entre}}bayesian: no hierarchical centring of continuous study-level covariates. By default such a covariate (constant within each study, e.g. latitude) is moved from the likelihood into the prior mean of the study intercepts, intercept_k ~ N(mu + b*x_k, tau2). This is the same model, but the chains mix far better (bcg with latitude: Gelman-Rubin Rc 1.69 without, 1.01 with), at the cost of sampling the study intercepts one at a time (slower with many studies). Not applied with {opt interaction}, {opt at()} or {opt prediction}; a NOTE then asks to check Rc.{p_end}
+
+{synopt :{opt taup:rior(dist [#])}}bayesian: prior on the between-study standard deviation(s) tau (and sigma). {it:dist} is {cmd:halfnormal} (tau ~ half-normal with standard deviation #), {cmd:halfcauchy} (tau ~ half-Cauchy with scale #) or {cmd:igamma} (tau2 ~ igamma(0.01, 0.01) on the variance); # defaults to 1 (log-odds scale). Default: {cmd:halfnormal 1} when bayesmh offers priors on the square root of a parameter (sqrthalfnormal(0, #^2), sqrthalfcauchy(0, #): Stata 19 with StataNow; metapreg checks this with a dry run), {cmd:igamma} otherwise; {cmd:halfnormal} and {cmd:halfcauchy} are an error where these priors are not available. Weakly informative priors on tau are preferred to igamma(0.01, 0.01) when there are few studies (Gelman 2006; R{c o:}ver et al. 2021). The prior is shown in the model description. Not with cov(unstructured) (inverse-Wishart prior on the covariance matrix). Note: the halfnormal and halfcauchy fits were checked for availability and error handling only, not run, as no StataNow installation was available during testing.{p_end}
 
 {synopt :{opth li:nk(metapreg##linkfunction:function)}} specifies the function to transform the probabilities to a continuous scale that is unbounded. By default, the {cmd:logit} link is employed.{p_end}
 
@@ -117,9 +144,32 @@ presented in one table and one forest plot {p_end}
 
 {synopt :{opt prog:ress}} directs the program show the {cmd:progress} of the model estimation process{p_end}
 
+{synopt :{opt at(var = (numlist) ...)}}summaries at given values of continuous covariates, with contrasts against the 
+first value; see {help metapreg##at:at()}{p_end}
+
+{synopt :{opt pred:iction}}adds the prediction interval for a new study (random-effects models); see 
+{help metapreg##prediction:prediction}{p_end}
+
+{synopt :{opt sav:ing(filename)}}saves the results of the run for a later {cmd:replay}; see {help metapreg##replay:Replay}{p_end}
+
+{syntab:Individual participant data}
+{synoptline}
+{synopt :{opt ipd}}declares individual participant data (one row per individual, a 0/1 outcome); see {help metapreg##ipd:IPD}{p_end}
+
+{synopt :{opt nospl:it}}keeps individual-level covariates undivided instead of splitting them into within- and between-study parts{p_end}
+{synopt :{opt split(varlist)}}splits only the listed individual-level covariates; the others are entered undivided{p_end}
+
+{synopt :{opt between:pct(#)}}between-study odds ratio of a categorical covariate per # percentage points of study proportion; default {cmd:betweenpct(10)}{p_end}
+
+{synopt :{opt stand:ardize}}population-averaged rows of categorical covariates standardized (every individual set to the level) instead of by observed level{p_end}
+
+{synopt :{opt nocol:lapse}}fits the individual rows without collapsing them to covariate patterns{p_end}
+
 {syntab:General}
 {synoptline}
 {synopt :{opth dp:(int:#)}}sets decimal points to display in the table and graph; default is {cmd:dp(2)}{p_end}
+
+{synopt :{opt nsims(#)}}number of simulation draws for the frequentist smoothed study estimates, the summary of the included studies and the prediction; default {cmd:nsims(800)}. The draws are held in Stata matrices, so {it:#} cannot exceed the largest matrix dimension of the edition (BE/IC 800; SE 11,000; MP 11,000 in Stata 14-15 and 65,534 from Stata 16); a larger value is reduced with a NOTE. Bayesian summaries use the MCMC sample size instead{p_end}
 
 {synopt :{opth l:evel(level)}}sets confidence level for confidence/credible intervals; default is {cmd: level(95)}
 
@@ -148,7 +198,7 @@ for the individuals studies i.e {it:icitype} and/or the confidence/credible inte
 
 {synopt :{opt down:load(pathdir)}}specify the location where a copy of data used to plot the forest plot should be stored {p_end}
 
-{synopt :{opt sm:ooth}}requests the display of study-specific model-based estimates {p_end}
+{synopt :{opt sm:ooth}}requests the display of study-specific model-based (smoothed) estimates; see {help metapreg##studyrows:Study rows}{p_end}
 
 {synoptline}
 {syntab:Tables}
@@ -280,7 +330,7 @@ The fitted models assumes exchangeability of the treatments effects and that the
 
 {marker design_options}{...}
 {pmore2}
-{it: designopts}: {cmd:baselevel(string)}, {cmd:cov(covtype)}. These options are relevant in comparative and abnetwork model. 
+{it: designopts}: {cmd:baselevel(string)}, {cmd:cov(covtype)}, {cmd:coding(centred|indicator)}. These options are relevant in comparative and abnetwork model. 
 
 {pmore2}
 {cmd: baselevel(string)} Speficies the label of the reference level of the covariate of interest. 
@@ -306,6 +356,21 @@ assumes that event probabilities in the control group and treatment effects are 
 {pmore3}
 {com:cov(freeint)} assumption-free control group event probabilities and normally distributed treatment effects.
 
+{pmore2}
+{cmd: coding(centred|indicator)} (comparative and mpair designs) specifies how the arm enters the study-specific (random) 
+treatment effect. {cmd:coding(centred)}, the default, codes the arm -0.5/+0.5 (Riley et al. 2020), so that the random 
+treatment effect adds the same variance to both arms. {cmd:coding(indicator)} codes the arm 0/1, so that the control arm 
+carries no random treatment-effect variance and the treatment arm all of it; this is the coding of earlier versions and 
+reproduces earlier results. The fixed part keeps 0/1 coding in both cases: the baseline (control) logit, the summary 
+treatment effect and all summaries keep their meaning. With {cmd:coding(centred)} the variance of the study intercepts 
+(tau2) is the variance of the arm-average study effect. The option changes the model for {cmd:cov(independent)} and 
+{cmd:cov(freeint)}; {cmd:cov(unstructured)} is the same model under both codings (only the 
+variance components are reparameterized), and {cmd:cov(commonslope)} has no random treatment effect. 
+{cmd:cov(commonint)} always uses {cmd:coding(indicator)}: without study intercepts, a centred random treatment effect 
+would also move the control arm, so every study's control risk would vary through the treatment effect, which is not a 
+sensible model; the control risk is common to all studies, as the covariance structure states. 
+Usage example {cmd:design(comparative, cov(independent) coding(indicator))}.
+
 {marker Inference}{...}
 {dlgtab:Inferential Approch}
 {synoptline}
@@ -315,6 +380,38 @@ In this approach, maximum likelihood estimation is used to obtain the model para
 {helpb meqrlogit} or {helpb melogit} is used for the random-effects model and {helpb binreg} for the fixed-effects model. 
 After fitting a random-effects, the posterior distributions are simulated 
 to propagate uncertainity about the estimates({help metapreg##GH2007:Gelman and Hill 2006}). 
+
+{pmore}
+{bf:Simulation (frequentist).} In each of {opt nsims()} draws (default 800) the fixed effects and the variance
+parameters are drawn from their estimated sampling distribution, and every study's random effect(s) are drawn from their
+exact conditional posterior given the study's data and the drawn parameters. Each draw thus gives a proportion (and
+RR, RD, OR) for every study. The smoothed study rows ({opt smooth}) are the medians and centiles of these draws per study;
+the summary of the included studies is, per draw, the average over the studies, each study with equal weight
+(with {opt ipd}: first the average over the individuals of a study, then over the studies), and its row gives the
+median or mean ({opt stat()}) and the centiles over the draws. A new study for {opt prediction} draws its effect from the
+estimated between-study distribution. The table notes call this the posterior distribution: it is the posterior of the
+study effects given the estimates (empirical Bayes), not a full Bayesian posterior.{p_end}
+
+{pmore}
+{bf:Degenerate fits.} With sparse or zero-event data a frequentist fit can converge to a boundary: some fixed effects
+run off to plus or minus infinity on the link scale, with a missing or very large standard error. {cmd:metapreg} then
+prints {it:NOTE: The frequentist fit looks degenerate} (a standard error missing, zero or larger than 10 on the link
+scale); the estimates and intervals of that fit are unreliable. Consider {cmd:inference(bayesian)} or
+{cmd:model(hexact)}, or simplify the model. Large coefficients on their own (for example of a covariate measured as a
+proportion) do not trigger the note.{p_end}
+
+{pmore}
+{bf:Heterogeneity.} The table {it:Test of heterogeneity} gives the between-study variance of the baseline (tau2) and,
+in comparative and paired designs, of the treatment effect (sigma2), with their correlation rho for cov(unstructured).
+{it:tau2share} and {it:sigma2share} split the between-study variance into these two parts; the within-study
+variance is not included, so they are not I2. The table {it:Latent-scale variance partition} below it relates them to
+the variation between individuals. On the link scale the latent variance of an individual's outcome in an arm with
+treatment code z is tau2 + z^2*sigma2 + 2z*cov + L, where L is the individual-level variance of the latent-variable
+form of the model (logit: pi^2/3 = 3.29; probit: 1; cloglog, loglog: pi^2/6) and z = -0.5/+0.5 with the centred
+coding or 0/1 with {cmd:coding(indicator)}. The table gives, per arm, the shares of the baseline, the treatment-effect
+and the individual parts; the sum of the first two is the intraclass correlation (ICC) of that arm. In the general
+design it gives tau2/(tau2 + L). The individual part is usually by far the largest: most variation in risk is between
+individuals, not between studies.{p_end}
 
 {pmore}
 {cmd: inference(bayesian)} Bayesian statistics offer both practical utility and arguably greater interpretability.
@@ -499,6 +596,45 @@ The only {it:icitype} for odds ratios from dependent proprtions is {cmd:mcnemar}
 The only {it:icitype} for proportions differences is {cmd:wald}, it computes Wald confidence intervals for the difference in proportions{p_end}
 
 {marker scitype}{...}
+{marker studyrows}{...}
+{dlgtab:Study rows: observed, conditional and smoothed}
+
+{pmore}
+{bf:Observed rows.} With one row of data per study (or per study arm), the study row in the table and the forest plot
+is the observed proportion n/N (or the observed RR, OR, RD) with the confidence interval chosen in {opt cimethod()}.{p_end}
+
+{pmore}
+{bf:Conditional rows (several rows per study or study arm).} With individual participant data, or aggregate data in
+which a study (arm) has several rows because a covariate varies within it, n/N mixes the covariate groups of the study
+and is not comparable between studies. The study row is then a {it:conditional} estimate: a fixed-study logistic
+regression gives each study its own intercept (and, in the comparative design, its own treatment effect), with the
+coefficients of the other covariates shared by all studies; the margin of each study is taken over its own rows,
+weighted by their number of individuals, with a delta-method confidence interval. The header of the interval column
+then reads {it:conditional CI}. A study (or study x level row) whose fixed-study fit is degenerate, for example with no
+events, has no conditional estimate: its label is marked {bf:*} and it shows the observed estimate with the
+{opt cimethod()} interval instead, as explained in a NOTE under the table and the plot.
+These rows describe each study as it is, adjusted for the covariates; they use no information from the other studies.{p_end}
+
+{pmore}
+{bf:Smoothed rows} ({opt smooth}). The model-based study estimates from the random-effects fit: each study effect is
+drawn from its posterior distribution given the study's own data and the fitted model (frequentist: the exact
+conditional posterior given the estimates; Bayesian: the MCMC draws), and the row gives the median and centiles of
+the resulting proportion (or RR, OR, RD). They borrow strength from the other studies, so they are pulled towards the
+summary, the more so the smaller the study. Observed or conditional rows show what each study found; smoothed rows show
+what the model believes about each study. A study far from its smoothed estimate fits the model poorly.{p_end}
+
+{marker armspecific}{...}
+{dlgtab:Arm-specific covariates (comparative designs)}
+
+{pmore}
+A covariate can be constant in one arm and vary in the other, for example the cone depth of treated women (0 for every
+untreated woman). The arm effect is then the effect at that constant in the other arm (cone depth 0 among the treated),
+which may not be a value anyone has, and {opt at()} sets the covariate in both arms. {cmd:metapreg} prints a NOTE when
+it finds such a covariate and fits the model as specified. To get the arm effect at the arm's mean, or at another value,
+centre the covariate in that arm before fitting with {help armcentre}; the fit is the same (likelihood, slope), only
+the meaning of the arm effect changes. With {opt ipd} the within/between split of such a covariate partly compares
+the two arms; {opt split()} lets you leave it undivided.{p_end}
+
 {dlgtab:Summaries confidence/credible intervals}
 {synoptline}
 {tab}{ul:frequentist estimation}
@@ -549,6 +685,25 @@ This options is relevant whenever there are categorical covariates in the model.
 {opt sumtable(none)}requests the suppression of the summary tables{p_end}
 
 {pmore}
+{bf:Conditional and population-averaged summaries.} The two tables answer different questions.
+The {bf:conditional summary} is the estimate for a {it:typical study}, that is, a study whose random effect is set to 0
+and whose covariates are set to their means (averaged over the observed levels of the categorical covariates):
+the linear predictor mu + b*xbar is back-transformed once, for example invlogit(mu + b*xbar).
+The {bf:summary of the included studies} (population-averaged) is the average over the included studies:
+in every simulated draw each study keeps its own random effect and its own covariate values, its proportion is
+back-transformed, and the proportions are averaged over the studies (the RR, RD and OR are formed from these averages),
+for example the mean over k of invlogit(mu + b*x_k + u_k).{p_end}
+
+{pmore}
+Because the back-transformation is not linear, the average of the back-transformed values is not the back-transform
+of the average. With small proportions and a large between-study variance the high-risk studies pull the average up;
+heterogeneity in the treatment effect moves the population-averaged ratio towards 1. In the bcg data with latitude
+the conditional RR is 0.49 and the population-averaged RR 0.55; with a common treatment effect (no slope variance)
+they are 0.62 and 0.63. Use the conditional summary for the effect in a typical study (comparable with a two-stage
+meta-analysis) and the summary of the included studies for the risk or effect averaged over their populations.
+A large gap between the two reflects heterogeneity, not an error.{p_end}
+
+{pmore}
 {opt sumtable(all)}requests for all summary tables{p_end}
 
 {dlgtab:Plotted Metric}
@@ -581,6 +736,194 @@ design({cmd:mpair}), design({cmd:pcbnetwork}), or design({cmd:mcbnetwork}).{p_en
 {opt outplot(lor)} requests the display of the study-specific and summary log odds ratios. 
 This option is relevant when in design({cmd:comparative}), design({cmd:abnetwork}), 
 design({cmd:mpair}), design({cmd:pcbnetwork}), or design({cmd:mcbnetwork}).{p_end}
+
+
+{marker at}{...}
+
+{dlgtab:at()}
+
+
+
+{pmore}
+
+{opt at(var = (numlist) [var2 = (numlist) ...])} reports the summaries at the given values of continuous covariates, 
+
+for example {cmd:at(lat = (20(10)50))}. The conditional rows give the estimate at each value with the other covariates 
+
+at their means (averaged over the observed levels of the categorical covariates). The population-averaged rows set 
+
+every study (or individual) to the value, the other covariates as observed, and average over the included studies. 
+
+The first value is the reference: the RD, RR and OR of every other value are against it, computed draw by draw 
+
+(population-averaged) or by the delta method (conditional). With individual participant data and a split covariate, 
+
+the value moves the within-study part; see {help metapreg##ipd:IPD}. In the comparative designs only the conditional rows are given (frequentist), with a NOTE; the Bayesian fit ignores {opt at()} there.{p_end}
+
+
+
+{marker prediction}{...}
+
+{dlgtab:Prediction}
+
+
+
+{pmore}
+
+{opt prediction} adds, under every summary, the distribution of the proportion (or RR, OR, RD) in a new study from 
+
+the same population: its median, the 50% interval and the {opt level()}% prediction interval. It is shown as a row 
+
+"Prediction (new study)" in the tables and the forest plot (a line over the limits, a hollow diamond at the median). 
+
+Frequentist: in every simulation draw the new study's effect is drawn from the estimated between-study distribution. 
+
+Bayesian: a copy of the data with a new study identifier and no events enters the model, so its posterior is the 
+
+predictive distribution. The summaries describe the included studies; the prediction describes a study not yet seen, 
+
+and is wider when the between-study variance is large. Requires a random-effects model.{p_end}
+
+
+
+{marker replay}{...}
+
+{dlgtab:Replay}
+
+
+
+{pmore}
+
+Every run saves its results (data, estimates and settings), by default to a temporary file of the Stata session, 
+
+or to {it:filename}{cmd:.dta} and {it:filename}{cmd:.mpr} with {opt saving(filename)}. {cmd:metapreg, replay} shows the 
+
+tables and plots of the last run again; {cmd:metapreg, replay using(}{it:filename}{cmd:)} those of a saved run. Display 
+
+options can be changed in a replay without refitting: {opt outplot()}, {opt sumtable()}, {opt smooth}, 
+
+{opt prediction} (Bayesian: only if the run had it), {opt lcols()}, {opt rcols()}, {opt sortby()}, {opt xlabel()}, 
+
+{opt nowt}, {opt nobox}, {opt betweenpct()}, the graph options. Options that change the model (covariates, 
+
+{opt model()}, {opt design()}, {opt by()}, {opt stratify}, {opt inference()}, {opt link()}, {opt level()}, {opt nsims()}) 
+
+need a new run.{p_end}
+
+
+
+{marker ipd}{...}
+{dlgtab:Individual participant data}
+{synoptline}
+{pmore}
+{opt ipd} declares individual participant data: one row per individual, {it:depvars} is a single 0/1 outcome and 
+{it:studyid} identifies the study of each individual. The model is the same one-stage random-effects logistic model 
+as for aggregate data; individuals with the same covariate pattern within a study are collapsed to counts before fitting, 
+which gives the same likelihood in far less time.{p_end}
+
+{pmore}
+{opt nosplit} keeps individual-level covariates undivided. By default, a continuous covariate {it:x} that varies within studies 
+is split into two covariates:{p_end}
+
+{p 12 12 2}
+{it:x}{cmd:within} = {it:x} minus the study mean of {it:x}{break}
+{it:x}{cmd:between} = study mean of {it:x} minus the overall mean of {it:x}{p_end}
+
+{pmore}
+{bf:Why split.} A covariate measured on individuals carries two different associations. The {it:within-study} association 
+compares individuals {it:in the same study}: how does the risk of an individual change with {it:x}? The {it:between-study} 
+association compares {it:studies}: are studies whose participants have a higher average {it:x} studies with a higher 
+risk? The two need not agree, and they can have opposite signs. Studies differ in many ways besides the average of {it:x} 
+(setting, period, population, standard of care, outcome definition), and all of these differences are carried by the 
+between-study association. It is therefore open to confounding at the study level: the ecological (aggregation) bias 
+that limits meta-regression of aggregate data. An undivided covariate assumes the two associations are equal and 
+estimates a single coefficient that is a weighted mixture of both; when they differ, that coefficient answers 
+neither question and can be pulled towards zero or even change sign 
+({help metapreg##BP2003:Begg and Parides 2003}; {help metapreg##NK1998:Neuhaus and Kalbfleisch 1998}).{p_end}
+
+{pmore}
+{bf:Which coefficient to read.} Interpret the {cmd:within} coefficient: it is estimated from comparisons inside each 
+study, so it is free of study-level confounding, and it is the association for an individual 
+({help metapreg##Riley2020:Riley et al. 2020} recommend basing participant-level associations and interactions on 
+within-study information only). Treat the {cmd:between} coefficient as a check, not as an effect: it rests on as many 
+data points as there are studies. A between coefficient that differs clearly from the within coefficient is a sign of 
+study-level confounding and is exactly the case where an undivided covariate misleads. Covariates that are constant 
+within each study (year of publication, country, a study-wide mean) have no within part: they are entered as they are 
+and their coefficients are between-study (ecological) associations.{p_end}
+
+{pmore}
+{bf:Categorical covariates.} A categorical covariate that varies within studies (smoking status, treated or not) is split 
+in the same spirit, in the form of {help metapreg##Mundlak1978:Mundlak (1978)}. The level indicators stay in the model 
+as they are, and for every level {it:j} except the base, the proportion of the study's individuals at that level is added, 
+centred on the overall proportion:{p_end}
+
+{p 12 12 2}
+{it:var}{it:j}{cmd:between} = proportion of the study's individuals with {it:var} = {it:j} minus the overall proportion{p_end}
+
+{pmore}
+With the study proportions in the model, the coefficient of each level indicator is a within-study contrast: this level 
+against the base for individuals of the same study. The level rows, the RR, OR and RD against the base, and the Wald test 
+of the covariate therefore keep their usual form and are now within-study quantities. The coefficient of a proportion is 
+the {it:contextual} effect, the between-study association minus the within-study one. The comparison of 
+{cmd:design(comparative)} and the {opt by()} variable are not split, nor are covariates that are constant within every study.{p_end}
+
+{pmore}
+{bf:Choosing which covariates to split: split(varlist).} By default every covariate that can be split is split; 
+{opt nosplit} splits none. {opt split(varlist)} splits only the covariates listed and enters the others undivided, e.g. 
+{cmd:split(smoke ageband)} with {cmd:i.smoke c.conedepth i.ageband}. This is useful when a covariate has a study-level 
+part that cannot be estimated: a dose given only to treated individuals (0 for every control) has study means that 
+follow the proportion treated, so its between part is nearly collinear with the comparison and its coefficient 
+degenerates. Factor-variable prefixes may be given ({cmd:split(i.smoke)}). A listed covariate that cannot be split 
+(constant within studies, the {opt by()} variable, the comparison of {cmd:design(comparative)}) is an error, as is 
+{opt split()} together with {opt nosplit}.{p_end}
+
+{pmore}
+{bf:The within- and between-study table.} After the summaries, a table gives for every split covariate (and every 
+non-base level of a split categorical covariate) the within-study odds ratio, the between-study odds ratio, the range 
+of the study means or study proportions, and the p-value of the test that the two are equal. The test is the test that 
+the contextual effect is zero, the Mundlak form of the Hausman test of random against fixed study effects 
+({help metapreg##Mundlak1978:Mundlak 1978}; {help metapreg##Hausman1978:Hausman 1978}; 
+{help metapreg##BJ2015:Bell and Jones 2015}); for individual participant data meta-analysis see 
+{help metapreg##Hua2017:Hua et al. (2017)}. A small p-value says that the between-study association cannot be read as 
+the individual-level one, which is the case where an aggregate analysis or an undivided covariate misleads.{p_end}
+
+{pmore}
+{bf:Units of the between-study odds ratio: betweenpct(#).} For a continuous covariate the between-study odds ratio is 
+per unit of the study mean, the same unit as the within-study odds ratio. For a level of a categorical covariate the 
+natural unit, a study in which everybody is at the level against a study in which nobody is, lies far outside the data: 
+no two real studies differ by 100 percentage points. The table therefore reports the between-study odds ratio per 
+{opt betweenpct(#)} percentage points of study proportion, by default 10, a difference of the size seen between 
+studies. Read the reported range of study proportions first and choose # to match it: if the proportions of a level run 
+from 0% to 5%, {cmd:betweenpct(5)} describes the largest difference in the data, and an odds ratio per 10 points 
+already extrapolates. The same caution holds for continuous covariates: a between-study odds ratio per unit of the 
+study mean says little when the study means span a few tenths of a unit. {opt betweenpct()} changes the display only, 
+so it can be changed in {cmd:replay} without refitting.{p_end}
+
+{pmore}
+{bf:An illustration.} In the preterm delivery data ({cmd:ptd i.smoke c.aged}, 10 studies), smoking against not 
+smoking has a within-study odds ratio of 1.31 (1.28 to 1.34) and a between-study odds ratio of 0.93 (0.69 to 1.25) 
+per 10 points of study proportion of smokers: individual smokers are at higher risk, but studies with more smokers 
+are not. The test of equality does not reject (p = 0.51) because the between-study estimate is imprecise, which is 
+typical: the between part rests on 10 study proportions. Past smokers show the opposite pattern: 1.16 within against 
+1.67 between (p = 0.001). Past smokers were recorded in only a few studies (study proportions 0% to 26%), and studies 
+that recorded them differ in risk for other reasons, so the between-study association cannot be read as an effect of past smoking. 
+For "unknown" smoking status the study proportions run from 0% to 10%, so {cmd:betweenpct(5)} matches the data and 
+the default 10 points already sits at the edge of the range. For age, within and between agree (p = 0.78; the study mean 
+ages span 28.5 to 34.9 years).{p_end}
+
+{pmore}
+{bf:Population-averaged rows of categorical covariates.} The summary of the included studies for a level is the summary of the individuals who have that level, as they are: their smoothed risks (study effects drawn from their posterior given the study's data, as {opt smooth}) averaged within each study and then over the studies, each study with equal weight. These rows describe the individuals; they are not adjusted. A contrast between two levels therefore also reflects whatever else differs between the individuals who have them: their other covariates and the studies they come from. In the preterm delivery data, for example, the odds ratio of treated against untreated women was 1.04 conditional on cone depth but 1.51 by observed level: treated women carry their cone depth. The adjusted comparison is in the conditional rows.{p_end}
+
+{pmore}
+{opt standardize} replaces these rows by standardized (counterfactual) ones: in every simulation draw every individual is set to the level (and then to the base), with the other covariates as observed, and the predictions are averaged within each study and then over the studies. Contrasts between levels then reflect the levels only, averaged over the included individuals rather than for an average individual (for the odds ratio this differs from the conditional odds ratio even without confounding). Available for {cmd:design(general)} without {opt by()}, {opt at()} or {opt interaction}.{p_end}
+
+{pmore}
+With {opt at()}, the values given move the {cmd:within} part of the covariate (the comparison of individuals 
+within the same studies); the {cmd:between} part stays as observed. Contrasts against the first {opt at()} value 
+(RD, RR and OR in the summary tables) are therefore within-study contrasts. See {help metapreg##example_three_one:example 3.1}.{p_end}
+
+{pmore}
+{opt nocollapse} fits the individual rows without collapsing them to covariate patterns (same results, slower).{p_end}
 
 
 {marker examples}{...}
@@ -1500,6 +1843,94 @@ Total {c |} a + c {space 5} b + d  {space 4}{c |} a + b + c + d
 {pmore2}		
 {it:({stata "metapreg_examples metapreg_example_two_three_two":click to run})}
 
+
+{marker example_three_one}{...}
+{cmd : 3. Individual participant data}
+{synoptline}
+
+{pmore}
+{cmd : 3.1 Within- and between-study associations: the ecological fallacy}
+
+{pmore}
+The data are simulated, so the truth is known: 10 studies of 300 women, with study mean ages from 24 to 35 years 
+and little spread of age within each study (SD 2 years). Within every study, the risk of preterm delivery 
+{it:increases} with age: log odds +0.10 per year, an odds ratio of 1.65 per 5 years. But the studies of older women 
+come from settings with a lower baseline risk: across studies, the log odds {it:decrease} by 0.20 per year of 
+study mean age (odds ratio 0.37 per 5 years). The example fits three analyses of the same data and reports 
+the odds ratio at ages 30 and 35 against age 25.{p_end}
+
+{pmore2}
+{cmd:. set seed 2026}{p_end}
+{pmore2}
+{cmd:. set obs 10}{p_end}
+{pmore2}
+{cmd:. gen study = "Study " + string(_n, "%02.0f")}{p_end}
+{pmore2}
+{cmd:. gen meanage = 24 + 1.2*(_n - 1)}{p_end}
+{pmore2}
+{cmd:. gen double base = -2.2 - 0.20*(meanage - 29) + rnormal(0, 0.25)}{p_end}
+{pmore2}
+{cmd:. expand 300}{p_end}
+{pmore2}
+{cmd:. gen age = round(meanage + rnormal(0, 2))}{p_end}
+{pmore2}
+{cmd:. gen ptd = runiform() < invlogit(base + 0.10*(age - meanage))}{p_end}
+
+{pmore}
+(a) {bf:Aggregate data}: only the number of events, the number of women and the mean age of each study. 
+The meta-regression can only see the between-study association and concludes that older women are at 
+{it:lower} risk: odds ratio 0.37 at age 30 and 0.14 at age 35 against age 25, the between-study truth, 
+opposite to what happens to an individual woman:{p_end}
+
+{pmore2}
+{cmd:. preserve}{p_end}
+{pmore2}
+{cmd:. collapse (sum) ptd (count) n = ptd (mean) age, by(study)}{p_end}
+{pmore2}
+{cmd:. metapreg ptd n age, studyid(study) at(age = (25 30 35)) sumtable(or) nograph}{p_end}
+{pmore2}
+{cmd:. restore}{p_end}
+
+{pmore}
+(b) {bf:Individual data, age not split} ({opt nosplit}): one coefficient for age, a mixture of the within- and 
+between-study associations. Its odds ratio is pulled down from the within-study value (1.63 at age 30; 1.84 
+when split), and the between-study pattern it cannot explain is absorbed into the heterogeneity: the 
+between-study variance is 1.09, against 0.07 when age is split. With a stronger between-study association, 
+or fewer women per study, the undivided coefficient can be pulled to zero or change sign:{p_end}
+
+{pmore2}
+{cmd:. metapreg ptd age, studyid(study) ipd nosplit at(age = (25 30 35)) sumtable(or) nograph}{p_end}
+
+{pmore}
+(c) {bf:Individual data, age split} (the default): {cmd:agewithin} = 0.12 per year (odds ratio 1.84 at age 30 
+against 25, 95% CI 1.39-2.43; truth 1.65) recovers the within-study association, and {cmd:agebetween} = -0.20 
+per year (truth -0.20) shows the opposite between-study association. The difference between the two 
+coefficients is the warning that an aggregate analysis, or an undivided covariate, would have misled:{p_end}
+
+{pmore2}
+{cmd:. metapreg ptd age, studyid(study) ipd at(age = (25 30 35)) sumtable(or) nograph progress}{p_end}
+
+{pmore}
+The split fit also prints the table {bf:Within- and between-study effects}, which puts the two associations side
+by side as odds ratios per unit of the covariate (here per year), with the observed range of the study means and
+a test of within = between:{p_end}
+
+{pmore2}
+{res:age: Within 1.13 (1.07-1.19) | Between 0.82 (0.77-0.87) per 1 unit, study range 23.91-34.72 | p < 0.001}{p_end}
+
+{pmore}
+Per 5 years these are 1.84 within (truth 1.65) and 0.37 between (truth 0.37). The p-value tests the contextual
+effect, agebetween - agewithin = 0 ({help metapreg##Mundlak1978:Mundlak 1978}): here the two associations clearly
+differ, so the aggregate analysis (a) and the undivided coefficient (b) answer a different question from the one
+about an individual woman. Read the {bf:Between} column against the {bf:Study range}: it compares study populations
+within that range of mean ages (11 years here) and is ecological, open to confounding by anything else that differs
+between studies. A small p (within and between differ) is the signal to report the {bf:Within} estimate; a large p
+does not prove that the two are equal, but it does not argue against the undivided analysis either.{p_end}
+
+{pmore}
+{it:({stata "metapreg_examples metapreg_example_three_one":click to run})}
+
+
 {marker results}{...}
 {title:Stored results}
 
@@ -1525,6 +1956,7 @@ Total {c |} a + c {space 5} b + d  {space 4}{c |} a + b + c + d
 {synopt:{cmd:e(mctest)}}model compariston statistics after meta-regression{p_end}
 {synopt:{cmd:e(nltest)}}hypothesis test statistics for equality of  relative ratio{p_end}
 {synopt:{cmd:e(gof)}}goodness of fit information{p_end}
+{synopt:{cmd:e(ic)}}information criteria: frequentist N (data rows), ll0, ll, df, AIC, BIC ({cmd:estat ic}); Bayesian DIC, log(ML), log(BF) ({cmd:bayesstats ic}){p_end}
 {p2colreset}{...}
 
 {pstd}
@@ -1561,6 +1993,14 @@ for interval estimation of binomial proportions. {it:The American Statistician.}
 Gelman A., and Hill J. 2006. Simulation of probability models and statistical inferences. In: Data analysis using regression and multilevel/hierachical models.
 Cambridge university press.
 
+
+{marker GCSDVR2013}{...}
+{phang}
+Gelman A., Carlin J. B., Stern H. S., Dunson D. B., Vehtari A., and Rubin D. B. 2013. Generalized linear models. In: {it:Bayesian Data Analysis}, 3rd ed. Chapman and Hall/CRC.
+
+{marker NA2024}{...}
+{phang}
+Nyaga V. N., and Arbyn M. 2024. Methods for meta-analysis and meta-regression of binomial data: concepts and tutorial with Stata command metapreg. {it:Archives of Public Health}. doi:10.1186/s13690-023-01215-y
 
 {marker ZD2014}{...}
 {phang}
@@ -1665,3 +2105,39 @@ Bender, R., et al. (2018) Methods for evidence synthesis in the case of very few
 {marker HEMKENS2016}{...}
 {phang}
 Hemkens, L.G, et al. (2016) Colchicine for prevention of cardiovascular events. {it:Cochrane Database of Systematic Reviews} Issue 1. Art. No.: CD011047
+
+{marker BP2003}{...}
+{phang}
+Begg, M. D., and M. K. Parides. 2003. Separation of individual-level and cluster-level covariate effects in 
+regression analysis of correlated data. {it:Statistics in Medicine} 22: 2591-2602.
+
+{marker Mundlak1978}{...}
+{phang}
+Mundlak, Y. 1978. On the pooling of time series and cross section data. {it:Econometrica} 46: 69-85.
+
+{marker Hausman1978}{...}
+{phang}
+Hausman, J. A. 1978. Specification tests in econometrics. {it:Econometrica} 46: 1251-1271.
+
+{marker BJ2015}{...}
+{phang}
+Bell, A., and K. Jones. 2015. Explaining fixed effects: Random effects modeling of time-series cross-sectional and 
+panel data. {it:Political Science Research and Methods} 3: 133-153.
+
+{marker Hua2017}{...}
+{phang}
+Hua, H., D. L. Burke, M. J. Crowther, J. Ensor, C. Tudur Smith, and R. D. Riley. 2017. One-stage individual participant 
+data meta-analysis models: Estimation of treatment-covariate interactions must avoid ecological bias by separating out 
+within-trial and across-trial information. {it:Statistics in Medicine} 36: 772-789.
+
+{marker NK1998}{...}
+{phang}
+Neuhaus, J. M., and J. D. Kalbfleisch. 1998. Between- and within-cluster covariate effects in the analysis 
+of clustered data. {it:Biometrics} 54: 638-645.
+
+{marker Riley2020}{...}
+{phang}
+Riley, R. D., T. P. A. Debray, D. Fisher, M. Hattle, N. Marlin, J. Hoogland, F. Gueyffier, J. A. Staessen, 
+J. Wang, K. G. M. Moons, J. B. Reitsma, and J. Ensor. 2020. Individual participant data meta-analysis to examine 
+interactions between treatment effect and participant-level covariates: Statistical recommendations for 
+conduct and planning. {it:Statistics in Medicine} 39: 2115-2137.
