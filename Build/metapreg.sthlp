@@ -101,9 +101,6 @@ When there are no covariates, heterogeneity is quantified using the I-squared me
 {pstd}
 The command requires {cmd:Stata 14.1} or later versions. {cmd:Stata 16.1} or later versions is required to perform the bayesian analysis.
 
-{pstd}
-Version 4.0.0 of the command is kept as {cmd:metapreg1} (same syntax), to reproduce earlier analyses.
-
 {marker options_table}{...}
 {synoptset 30 tabbed}{...}
 {synopthdr}
@@ -252,6 +249,10 @@ if this is not defined.
 
 {synopt :{opth rc:ols(varlist)}}specifies additional columns to the right of the plot. The columns are labelled with the variable label, or the variable name 
 if this is not defined.{p_end}
+
+{synopt :}With {opt ipd}, {opt lcols()}, {opt rcols()} and {opt sortby()} also take computed columns 
+{it:newname}{cmd:=}{it:fn}{cmd:(}{it:varname}{cmd:)}, e.g. {cmd:lcols(n=count(dvt) events=total(dvt) age=mean(age))}; 
+see {help metapreg##ipdcols:IPD columns}.{p_end}
 
 {synopt :{opt as:text(percentage)}} specifies the percentage of the graph to be taken up by text; 
 default is {cmd:astext(50)}. The percentage must be in the range 10-90.
@@ -924,6 +925,25 @@ within the same studies); the {cmd:between} part stays as observed. Contrasts ag
 
 {pmore}
 {opt nocollapse} fits the individual rows without collapsing them to covariate patterns (same results, slower).{p_end}
+
+{marker ipdcols}{...}
+{pmore}
+{bf:Columns in the table and plot.} With aggregate data the counts are variables and are shown with {opt lcols()} 
+or {opt rcols()}. With {opt ipd} the study rows are made from the individuals, so these options also take computed 
+columns {it:newname}{cmd:=}{it:fn}{cmd:(}{it:varname}[{cmd:,} {it:options}]{cmd:)}, where {it:fn} is an {help egen} 
+function of one variable ({cmd:count}, {cmd:total}, {cmd:mean}, {cmd:median}, {cmd:sd}, {cmd:min}, {cmd:max}, 
+{cmd:iqr}, {cmd:pctile(}{it:varname}{cmd:, p(}{it:#}{cmd:))}, ...). It is computed over the individuals of each row: 
+a study (and level of the first categorical covariate) in the general design, a study arm in the comparative design, 
+in the estimation sample. {it:newname} heads the column; {cmd:count} and {cmd:total} are shown as integers, the 
+others with {opt dp()}. Variables and computed columns can be mixed, and a computed name can be used in 
+{opt sortby()}:{p_end}
+
+{pmore2}
+{cmd:. metapreg dvt i.ddimdich, studyid(study) ipd design(comparative) lcols(n=count(dvt) events=total(dvt)) sortby(n)}{p_end}
+
+{pmore}
+A variable listed as such must be constant within each row (e.g. a study characteristic); a patient-level 
+variable is shown through a summary of it. On {help metapreg##replay:replay}, use the names of the computed columns.{p_end}
 
 
 {marker examples}{...}

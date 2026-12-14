@@ -236,9 +236,9 @@ program define metapreg, eclass sortpreserve byable(recall)
 		OLineopts(passthru) 
 		POINTopts(passthru) 
 		BOXopts(passthru) 
-		RCols(varlist) 
-		SORtby(varlist) //varlist
-		LCols(varlist) 		
+		RCols(string asis) /*variables; with ipd also computed columns newname=fn(var)*/
+		SORtby(string asis)
+		LCols(string asis) 		
 		SUBLine
 		TEXts(real 1.0) 
 		XLAbel(string asis)
@@ -407,6 +407,72 @@ program define metapreg, eclass sortpreserve byable(recall)
 	drop `mpifin'
 	qui drop if !`touse'
 	
+	//lcols(), rcols(), sortby(): variables, and with ipd computed columns newname=fn(var[, options]) - an egen
+	//function over the individuals of each reporting row (study, study arm), computed below before the IPD collapse
+	local mpcomp
+	foreach o in lcols rcols sortby {
+		local mpplain
+		local mprest `"``o''"'
+		while `"`mprest'"' != "" {
+			gettoken mptok mprest : mprest, bind
+			if `"`mptok'"' == "" continue
+			if strpos(`"`mptok'"', "=") {
+				if !ustrregexm(`"`mptok'"', "^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z_][A-Za-z0-9_]*)\((.+)\)$") {
+					di as error `"`o'(): `mptok' is not of the form newname=function(variable)"'
+					exit 198
+				}
+				local mpcn = ustrregexs(1)
+				local mpcf = ustrregexs(2)
+				local mpca = ustrregexs(3)
+				if "`ipd'" == "" {
+					di as error `"`o'(): computed columns (`mptok') need ipd; with aggregate data list the variables"'
+					exit 198
+				}
+				if `: list mpcn in mpcomp' {
+					local mpold `"`mpcomp_`mpcn''"'
+					if `"`mpold'"' != `"`mpcf'(`mpca')"' {
+						di as error `"`o'(): `mpcn' is defined twice"'
+						exit 198
+					}
+				}
+				else {
+					cap confirm new variable `mpcn'
+					if _rc {
+						di as error `"`o'(): `mpcn' already exists; choose another name for the computed column"'
+						exit 110
+					}
+					gettoken mpcv mpco : mpca, parse(",")
+					local mpco = strtrim(substr(`"`mpco'"', 2, .))
+					cap unab mpcv : `mpcv', max(1)
+					if _rc {
+						di as error `"`o'(): `mptok': `mpcv' is not a variable"'
+						exit 111
+					}
+					local mpcomp "`mpcomp' `mpcn'"
+					local mpcomp_`mpcn' `"`mpcf'(`mpca')"'
+					local mpcompf_`mpcn' "`mpcf'"
+					local mpcompv_`mpcn' "`mpcv'"
+					local mpcompo_`mpcn' `"`mpco'"'
+				}
+				local mpplain "`mpplain' `mpcn'"
+			}
+			else {
+				local mpcn = `"`mptok'"'
+				if `: list mpcn in mpcomp' local mpplain "`mpplain' `mpcn'"
+				else {
+					cap unab mpcv : `mpcn'
+					if _rc {
+						di as error `"`o'(): variable `mptok' not found"'
+						exit 111
+					}
+					local mpplain "`mpplain' `mpcv'"
+				}
+			}
+		}
+		local `o' = strtrim("`mpplain'")
+	}
+	local mpcomp = strtrim("`mpcomp'")
+	
 	//Factor-variable notation (parsed above), on the working copy: c. detaches the value label (continuous);
 	//i. on an unlabelled numeric variable creates a value label (value -> "value"), so it is categorical as a
 	//labelled variable; ib#. makes level # the base (given the lowest code; the codes are recoded to 1..k, base first)
@@ -561,11 +627,43 @@ program define metapreg, eclass sortpreserve byable(recall)
 			local ipdcontstudy "`r(contstudy)'"
 			local ipdcontpat "`r(contpat)'"
 		
+		//computed columns (lcols/rcols/sortby newname=fn(var)): on the individuals of each reporting row - per study
+		//and covariate pattern (route 1, rows as aggregate data); per study arm (comparative) or per study and level of
+		//the grouping covariate (general) on the patient-level route. Constant within the row, so kept by the collapse.
+		if "`mpcomp'" != "" {
+			gettoken mpy mpcov : varlist
+			if "`ipdmode'" == "collapse" local mpcells "`studyid' `by' `mpcov'"
+			else if strtrim(`"`ipddes'"') == "comparative" local mpcells "`studyid' `by' `: word 1 of `mpcov''"
+			else {
+				local mpg
+				if "`by'" == "" & "`subgroup'" == "" {
+					foreach v of local mpcov {
+						if "`mpg'" == "" & `: list v in ipdcat' local mpg "`v'"
+					}
+				}
+				local mpcells "`studyid' `by' `mpg'"
+			}
+			local mpcells : list uniq mpcells
+			foreach c of local mpcomp {
+				local mpco `"`mpcompo_`c''"'
+				cap noi egen `c' = `mpcompf_`c''(`mpcompv_`c''), by(`mpcells') `mpco'
+				if _rc {
+					di as error `"computed column `c' = `mpcomp_`c'': not a valid egen function and variable"'
+					exit _rc
+				}
+				label var `c' "`c'"
+				if inlist("`mpcompf_`c''", "count", "total", "sum") format `c' %9.0f
+				else format `c' %9.`dp'f
+			}
+		}
+		local mpkeep "`lcols' `rcols' `sortby'"
+		local mpkeep : list uniq mpkeep
+		
 		global metapreg_ipdn = _N
 		if "`ipdmode'" == "collapse" {
 			//collapsed to Events/Total per study (and covariate pattern): same likelihood (explained in the help file)
 			global metapreg_ipdcollapsed 1
-			ipd_collapse `varlist', studyid(`studyid') by(`by') catvars(`ipdcat')
+			ipd_collapse `varlist', studyid(`studyid') by(`by') catvars(`ipdcat') keep(`mpkeep')
 			local varlist "`r(varlist)'"
 			qui {
 				cap gen mu = 1
@@ -580,7 +678,7 @@ program define metapreg, eclass sortpreserve byable(recall)
 			}
 			global metapreg_ipdrows 1
 			local ipdnpat = _N
-			ipd_bernoulli `varlist', studyid(`studyid') by(`by') catvars(`ipdcat') contpat(`ipdcontpat') catpat(`ipdcatpat') `split' `collapse'
+			ipd_bernoulli `varlist', studyid(`studyid') by(`by') catvars(`ipdcat') contpat(`ipdcontpat') catpat(`ipdcatpat') `split' `collapse' keep(`mpkeep')
 			local varlist "`r(varlist)'"
 			//the collapse drops the working variables created above
 			qui {
@@ -1453,6 +1551,10 @@ program define metapreg_show, eclass
 		}
 		if `astext' < 1 | `astext' > 99 local astext = 50
 		foreach o in lcols rcols sortby {
+			if strpos(`"``o''"', "=") {
+				di as error "`o'(): computed columns (newname=fn(var)) are made in the fit; on replay use their names"
+				exit 198
+			}
 			if "``o''" != "" confirm variable ``o''
 		}
 	}
@@ -16740,7 +16842,7 @@ end
 *Total = 1; patient-level continuous covariates split into within-study and between-study parts
 cap program drop ipd_bernoulli
 program define ipd_bernoulli, rclass
-	syntax varlist, STudyid(varname) [by(string) catvars(string) contpat(string) catpat(string) noSPLit noCOLlapse]
+	syntax varlist, STudyid(varname) [by(string) catvars(string) contpat(string) catpat(string) noSPLit noCOLlapse keep(string)]
 	
 	gettoken y covars : varlist
 	
@@ -16835,7 +16937,9 @@ program define ipd_bernoulli, rclass
 	if "`collapse'" == "" {
 		local byvars "`studyid' `by' `covars' `newcovars'"
 		local byvars : list uniq byvars
-		qui collapse (sum) Events = `y' (count) Total = `y', by(`byvars')
+		ipd_keepfirst, byvars(`byvars') keep(`keep')
+		local keepfirst "`r(first)'"
+		qui collapse (sum) Events = `y' (count) Total = `y' `keepfirst', by(`byvars')
 		label var Events "Events"
 		label var Total "Total"
 		return local varlist "Events Total `newcovars'"
@@ -16851,7 +16955,7 @@ end
 *IPD: collapse to Events/Total per study x covariate pattern (route 1)
 cap program drop ipd_collapse
 program define ipd_collapse, rclass
-	syntax varlist, STudyid(varname) [by(varname) catvars(string)]
+	syntax varlist, STudyid(varname) [by(varname) catvars(string) keep(string)]
 
 	gettoken y covars : varlist
 
@@ -16867,11 +16971,40 @@ program define ipd_collapse, rclass
 
 	local byvars "`studyid' `by' `covars'"
 	local byvars : list uniq byvars
-	collapse (sum) Events = `y' (count) Total = `y', by(`byvars')
+	ipd_keepfirst, byvars(`byvars') keep(`keep')
+	local keepfirst "`r(first)'"
+	collapse (sum) Events = `y' (count) Total = `y' `keepfirst', by(`byvars')
 	label var Events "Events"
 	label var Total "Total"
 
 	return local varlist "Events Total `covars'"
+end
+
+
+*IPD: lcols/rcols/sortby variables kept through the collapse to covariate patterns; they must be constant within a
+*pattern (study, arm and covariates), else they cannot be shown per study row
+cap program drop ipd_keepfirst
+program define ipd_keepfirst, rclass
+	syntax , byvars(string) [keep(string)]
+	local keep : list keep - byvars
+	local first
+	if strtrim("`keep'") == "" exit
+	tempvar g d
+	qui egen `g' = group(`byvars'), missing
+	foreach v of local keep {
+		cap confirm variable `v'
+		if _rc continue
+		cap drop `d'
+		qui bysort `g' (`v'): gen byte `d' = (`v'[1] != `v'[_N])
+		qui count if `d'
+		if r(N) {
+			di as error "`v' (lcols/rcols/sortby) varies within a study (and arm); with ipd show a summary of it instead,"
+			di as error "e.g. lcols(`v'm=mean(`v')): computed over the individuals of each study row"
+			exit 459
+		}
+		local first "`first' `v'"
+	}
+	if "`first'" != "" return local first "(first) `first'"
 end
 
 
