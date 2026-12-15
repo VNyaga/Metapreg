@@ -2766,7 +2766,11 @@ program define format_outmatrices, rclass
 	}
     // Assign heterogeneity matrix colnames
     if "`stratify'" != "" & `i' > 1 {
-        if "`design'" == "abnetwork" | ("`cov'" != "" & "`cov'" != "commonslope") {
+        if "`cov'" == "freeint" & "`design'" != "abnetwork" {
+            if "`inference'" == "bayesian" mat colnames `hetout' = Delta_ML log(BF) Post_prob sigma2
+            else mat colnames `hetout' = DF Chisq p sigma2
+        }
+        else if "`design'" == "abnetwork" | ("`cov'" != "" & "`cov'" != "commonslope") {
             if "`cov'" == "unstructured" {
                 if "`inference'" == "bayesian" {
                     mat colnames `hetout' = Delta_ML log(BF) Post_prob tau2 sigma2 rho tau2share sigma2share
@@ -2890,7 +2894,8 @@ program define print_summtables
 	//Between-study variance components
     if strpos("`model'", "random") != 0 | "`model'" == "betabin" {
         printmat, matrixout(`hetout') type(het) dp(`dp') model(`model')
-        if strpos("`model'", "random") != 0 cap noi metapreg_vpc, hetout(`hetout') link(`link') design(`design') ///
+        //cov(freeint): fixed study intercepts, no tau2 -> no latent partition
+        if strpos("`model'", "random") != 0 & "`cov'" != "freeint" cap noi metapreg_vpc, hetout(`hetout') link(`link') design(`design') ///
             cov(`cov') armlabs(`armlabs')
     }
 
@@ -2919,15 +2924,23 @@ program define print_summtables
         }
     }
 
+    //cov(freeint): stratified intercepts, no typical study. The conditional contrast on the scale of the link does
+    //not depend on the intercept (OR with logit, RR with log) and is shown; the other conditional rows are not.
+    //The summaries of the included studies (each study its own intercept) are shown for all.
+    local cndrd = "`cov'" != "freeint"
+    local cndrr = "`cov'" != "freeint" | "`link'" == "log"
+    local cndor = "`cov'" != "freeint" | "`link'" == "logit" | "`link'" == ""
+    local anyctr = ("`catreg'" != "" | "`typevarx'" == "i" | "$metapreg_atcontrast" != "")
+
     // === Risk Difference ===
     if strpos("`sumtable'", "rd") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == "") {
-        if "`cov'" != "freeint" & ("`catreg'" != "" | "`typevarx'" == "i" | "$metapreg_atcontrast" != "") {
+        if `anyctr' {
             cap confirm matrix `neordout'
-            if _rc == 0 {
+            if _rc == 0 & `cndrd' {
                 printmat, matrixout(`neordout') type(rd) p(`p') dp(`dp') power(`power') model(`model') inference(`inference')
             }
 
-            if "`inltest'" == "yes" {
+            if "`inltest'" == "yes" & `cndrd' {
                 cap confirm matrix `nltestrd'
                 if _rc == 0 {
                     printmat, matrixout(`nltestrd') type(rde) dp(`dp') inference(`inference')
@@ -2945,13 +2958,13 @@ program define print_summtables
 
     // === Risk Ratio ===
     if strpos("`sumtable'", "rr") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == ""){
-        if "`cov'" != "freeint" & ("`catreg'" != "" | "`typevarx'" == "i" | "$metapreg_atcontrast" != "") {
+        if `anyctr' {
             cap confirm matrix `neorrout'
-            if _rc == 0 {
+            if _rc == 0 & `cndrr' {
                 printmat, matrixout(`neorrout') type(rr) p(`p') dp(`dp') power(`power') model(`model') inference(`inference')
             }
 
-            if "`inltest'" == "yes" {
+            if "`inltest'" == "yes" & `cndrr' {
                 cap confirm matrix `nltestrr'
                 if _rc == 0 {
                     printmat, matrixout(`nltestrr') type(rre) dp(`dp') inference(`inference')
@@ -2969,13 +2982,13 @@ program define print_summtables
 
     // === Odds Ratio ===
     if strpos("`sumtable'", "or") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == "") {
-        if "`cov'" != "freeint" & ("`catreg'" != "" | "`typevarx'" == "i" | "$metapreg_atcontrast" != "") {
+        if `anyctr' {
             cap confirm matrix `neoorout'
-            if _rc == 0 {
+            if _rc == 0 & `cndor' {
                 printmat, matrixout(`neoorout') type(or) p(`p') dp(`dp') power(`power') model(`model') inference(`inference')
             }
 
-            if "`inltest'" == "yes" {
+            if "`inltest'" == "yes" & `cndor' {
                 cap confirm matrix `nltestor'
                 if _rc == 0 {
                     printmat, matrixout(`nltestor') type(ore) dp(`dp') inference(`inference')
@@ -4647,6 +4660,12 @@ program define preg, rclass
 		
 		capture estcovar, bmatrix(`coefmat') cov(`cov') predcmd(`predcmd') level(`level') sid(`sid') varx(`first') `abnetwork' `slopevar'
 		local DF_BHET = r(k)
+		//p missing from the fit when the LR statistic is 0 (variance(s) estimated at 0): one variance -> chibar2(01),
+		//P(chibar2 >= 0) = 1; more -> chi2(df), as the fit's conservative test
+		if `P_BHET' >= . & `BHET' < . {
+			if `DF_BHET' == 1 | `DF_BHET' >= . local P_BHET = cond(`BHET' <= 0, 1, 0.5*chi2tail(1, `BHET'))
+			else local P_BHET = chi2tail(`DF_BHET', max(`BHET', 0))
+		}
 		mat `covmat' = r(covmat)  //var-cov matrix
 
 		mat colnames `covmat' = Mean Lower Upper
@@ -5093,7 +5112,18 @@ program define preg, rclass
 	//===================================================================================
 	//Return the matrices
 	//cov(commonslope): one variance component (sigma2 = 0 by assumption), reported as the general design
-	if "`abnetwork'" != "" | ("`cov'" != "" & "`cov'" != "commonslope") {
+	//cov(freeint): fixed study intercepts, no tau2 and no shares: only sigma2
+	if "`cov'" == "freeint" & "`abnetwork'" == "" {
+		if "`inference'" == "bayesian" {
+			mat `hetout' = (`MLdiff', `BF', `postprob', `TAU22')
+			mat colnames `hetout' = Delta_ML log(BF) Post_Prob sigma2
+		}
+		else {
+			mat `hetout' = (`DF_BHET', `BHET' ,`P_BHET', `TAU22')
+			mat colnames `hetout' = DF Chisq p sigma2
+		}
+	}
+	else if "`abnetwork'" != "" | ("`cov'" != "" & "`cov'" != "commonslope") {
 		if "`inference'" == "bayesian" {
 			if "`cov'" == "unstructured" {
 				mat `hetout' = (`MLdiff', `BF', `postprob', `TAU21', `TAU22', `rho', `ISQ1', `ISQ2')
@@ -8210,7 +8240,7 @@ program define disptab
 				}
 			}
 			if "`statlab'" != "" {
-				di as txt "NOTE: Summaries are the `=lower("`stat'")' of the simulated distribution"
+				di as txt "NOTE: Summaries are the `=lower("`stat'")' of the simulated posterior distribution"
 			}
 			if "$metapreg_degenobs" != "" {
 				di as txt "NOTE: * no conditional estimate (degenerate fit, e.g. zero events): observed estimate with `icimethod' CI"
@@ -8325,7 +8355,7 @@ program define disptab
 				}
 			}
 			if "`statlab'" != "" {
-				di as txt "NOTE: Summaries are the `=lower("`stat'")' of the simulated distribution"
+				di as txt "NOTE: Summaries are the `=lower("`stat'")' of the simulated posterior distribution"
 			}
 			if "$metapreg_degenobs" != "" {
 				di as txt "NOTE: * no conditional estimate (degenerate fit, e.g. zero events): observed estimate with `icimethod' CI"

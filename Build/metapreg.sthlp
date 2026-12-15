@@ -355,7 +355,10 @@ assumes that event probabilities in the control group and treatment effects are 
 {com:cov(commonslope)} assumes that event probabilities in the control groups are normally distributed and the treatment effect is homogeneous.
 
 {pmore3}
-{com:cov(freeint)} assumption-free control group event probabilities and normally distributed treatment effects.
+{com:cov(freeint)} assumption-free control group event probabilities and normally distributed treatment effects. 
+The study intercepts are fixed (stratified), so there is no typical study: of the conditional estimates only the 
+contrast on the scale of the link is shown, the odds ratio with {cmd:link(logit)} and the risk ratio with {cmd:link(log)}, 
+which do not depend on the intercepts. The summaries of the included studies (proportions, RD, RR, OR) are shown as usual.
 
 {pmore2}
 {cmd: coding(centred|indicator)} (comparative and mpair designs) specifies how the arm enters the study-specific (random) 
