@@ -123,6 +123,45 @@ DATE:						DETAILS:
 10.12.2026					Heterogeneity: tau2share/sigma2share; latent-scale variance partition table (ICC).
 							Notes per table numbered (NOTES: 1., 2.); model description spaced, coding stated.
 10.12.2026					Version 5.0.0 released (was metapreg_beta); version 4.0.0 archived as metapreg1.
+15.12.2026					Forest plot, comparative: lcols()/rcols() columns split by arm get a two-row heading, the variable
+							centred over its two arm columns (Total over No | Yes) instead of total_no total_yes.
+							outplot(abs), comparative: study CIs, points and arrows in the colour of their arm, as the diamonds
+							and the legend (the arm-coloured CIs were built but not drawn); a colour given in ciopts()
+							or pointopts() is used for both arms.
+							arrowopts() is now read (the syntax said arrowopt): arrows of the CIs beyond the axis.
+							ipd: variable labels kept through collapse, which relabels them "(first) ..." (headings of lcols()/rcols()).
+							smooth: the axis range (no xlabel()) covers the smooth CIs too, and smooth CIs beyond the axis get an
+							arrow in the colour of their line; legend: observed (thick line), model-based (thin line).
+							A legend() given by the user now takes precedence over the default legend.
+							CIs (observed, smooth) entirely outside the axis: arrow head at the edge of the axis (nothing was shown).
+							Column titles never lose words; the title of the study column uses fewer lines.
+							studyid() numeric with a value label: the studies are shown by their label (was: the number).
+							Forest plot: estimates and limits kept in double; an upper limit that is missing or too large to draw
+							(> 1e37) goes to the edge of the axis: smooth CIs with an arrow, legend drawn, diamond cut at the axis
+							(smooth CIs and legend were missing, and half of the diamond).
+							stratify: "Number of observations" of all strata no longer counts the empty simulation rows (was 800).
+							Stata 14-15: every run stopped with "c(max_matdim) undefined"; matsize raised to nsims if needed;
+							inference(bayesian) before Stata 16.1: clear error. Also: number of levels without r(r) of levelsof,
+							and no syntax statement or call with more than 70 options. melogit in every version (was meqrlogit
+							in Stata 14-15). ipd works from Stata 14 (was limited to 16+).
+							lmetapreg.mlib missing, old or built in a newer Stata: clear error at the start.
+							New options: noheader (no model description), nohet (no heterogeneity test and variance partition;
+							with sumtable(none) also no within/between table). nohet was silently ignored before.
+							melogit fails: other starting values, 15 integration points, then Laplace, instead of the quadrature of
+							meqrlogit, whose log likelihood (AIC, BIC, LR tests) was off with large studies.
+16.12.2026					sumtable(): conabs conrd conrr conlrr conor conlor = conditional summary only; popabs poprd poprr poplrr
+							popor poplor = population-averaged only; abs rd rr or still show both. lrr and lor show the log
+							ratios (were the RR and OR tables). Unknown words are an error, tables that do not exist for the
+							model are named in a NOTE. Base level of the population-averaged log ratios is 0 (was 1).
+							model(hexact) with a categorical covariate: the exact OR was WRONG since 17.06.2024 (v3.0.2): the
+							group totals did not reach exlogistic (total() twice in the syntax of freqestr), which then used
+							event > 0 (yes/no) per study arm as the outcome. e(exactorout) and the plotted exact OR were affected.
+							The exact OR is computed in Mata (lmetapreg.mlib), same results as exlogistic, also for large datasets.
+							model(hexact, exlogistic [memory(#)]): the same from exlogistic itself, for small datasets.
+							NOTE on zero events: the number of studies per arm and double-zero, instead of their names.
+							model(hexact), design(comparative): the exact OR is now conditional on the study;
+							model(hexact, pooled) gives the OR of the arms pooled over the studies (the model until now).
+							model(hexact), general design with a categorical covariate: stopped with "varlist required".
 */
 
 /*++++++++++++++++++++++	METAPREG +++++++++++++++++++++++++++++++++++++++++++
@@ -209,7 +248,7 @@ program define metapreg, eclass sortpreserve byable(recall)
 		LABEL(string) 
 
 		outplot(string) //abs|rr|or|lor|lrr|rd
-		SUMTable(string asis) //none|logit|abs|rr|or|all
+		SUMTable(string asis) //none|all|logit|abs|rd|rr|lrr|or|lor, con<metric>, pop<metric>
 		SUMMARYonly
 		SUMStat(string asis)
 		STAt(string) //median|mean ; median is default
@@ -250,6 +289,11 @@ program define metapreg, eclass sortpreserve byable(recall)
 		logscale		
 		*] ;
 	#delimit cr
+
+	//noheader, nohet: read from the remaining options (the syntax above has the 70 options Stata 14 allows)
+	mp_tabopts, `options'
+	//sumtable(): known words only (stops before the fit)
+	mp_sumtable `"`sumtable'"'
 
 	//Factor-variable notation in the varlist: i.var (categorical), c.var (continuous), ib#.var / ib(first).var /
 	//ib(last).var (categorical with base level #). Stripped here; applied to the working copy below (value labels)
@@ -326,6 +370,19 @@ program define metapreg, eclass sortpreserve byable(recall)
 		local model = r(model)
 		if "`r(modelopts)'" != "" local modelopts = r(modelopts)
 		
+	//The Mata library: a missing, old or too new lmetapreg.mlib gave misleading errors later on
+	local mplibok
+	cap mata: st_local("mplibok", strofreal(metapreg_libversion() >= 20261216))
+	if "`mplibok'" != "1" {
+		cap mata: mata mlib index
+		cap mata: st_local("mplibok", strofreal(metapreg_libversion() >= 20261216))
+	}
+	if "`mplibok'" != "1" {
+		di as error "metapreg: the Mata functions in lmetapreg.mlib cannot be used: the library is missing, belongs to an older"
+		di as error "metapreg or was built in a newer Stata. Reinstall metapreg and restart Stata."
+		exit 3499
+	}
+
 	// Validate inference
 	validate_inference, inference(`inference') modelopts(`modelopts') model(`model') bwd(`bwd')
 		local inference = r(inference)
@@ -338,8 +395,20 @@ program define metapreg, eclass sortpreserve byable(recall)
 	//limited by the largest matrix dimension of the edition: Stata 16+ c(max_matdim) (BE/IC 800, SE 11000, MP 65534),
 	//Stata 14-15 c(max_matsize) (IC 800, SE/MP 11000). rnormal() itself has no such limit (one draw per observation).
 	if "`inference'" == "frequentist" {
-		local nsmax = c(max_matdim)
-		if "`nsmax'" == "" | "`nsmax'" == "." local nsmax = c(max_matsize)
+		//c(max_matdim) does not exist in Stata 14-15 (error r(133)): there the matrices are limited by the current
+		//matsize (default 400), which can be raised up to c(max_matsize)
+		local nsmax
+		if c(stata_version) >= 16 {
+			local nsmax = c(max_matdim)
+		}
+		else {
+			local msnow = c(matsize)
+			local msmax = c(max_matsize)
+			if `msnow' < `nsims' {
+				cap set matsize `=min(`nsims', `msmax')'
+			}
+			local nsmax = c(matsize)
+		}
 		if "`nsmax'" != "" & "`nsmax'" != "." {
 			if `nsims' > `nsmax' {
 				di as txt "NOTE: nsims(`nsims') exceeds the largest matrix dimension of this Stata (`nsmax'); nsims(`nsmax') used"
@@ -741,21 +810,11 @@ program define metapreg, eclass sortpreserve byable(recall)
 		//the square-root priors are StataNow features (Stata/SE 19.0 without StataNow rejects them, r(198)): test
 		//whether this bayesmh knows them with a dry run on a two-row dataset
 		local tpavail 0
-		//(in a separate frame: the data are already preserved at this point, so preserve is not allowed)
+		//in its own program: Stata 14 does not know "frame ... {" as the start of a block, so when it skips this if it
+		//stopped at the wrong closing brace and ran the next lines ("local not found", "command frame is unrecognized")
 		if c(stata_version) >= 19 {
-			tempname tpfr
-			frame create `tpfr'
-			qui frame `tpfr' {
-				set obs 2
-				gen double y = _n
-				cap version 19: bayesmh y, likelihood(normal({v})) prior({y:_cons}, normal(0, 1)) prior({v}, sqrthalfnormal(0, 1)) dryrun
-				local tpavail = (_rc == 0)
-				if `tpavail' {
-					cap version 19: bayesmh y, likelihood(normal({v})) prior({y:_cons}, normal(0, 1)) prior({v}, sqrthalfcauchy(0, 1)) dryrun
-					local tpavail = (_rc == 0)
-				}
-			}
-			frame drop `tpfr'
+			tauprior_check
+			local tpavail = r(tpavail)
 		}
 		if `"`tpin'"' == "" & `tpavail' local tpin "halfnormal"
 		if `"`tpin'"' != "" {
@@ -832,9 +891,10 @@ program define metapreg, eclass sortpreserve byable(recall)
 	foreach metric of local metrics {
 		tempvar model`metric'  model`metric'lci  model`metric'uci 
 		qui {
-			cap gen `model`metric'' = .
-			cap gen `model`metric'lci' = .
-			cap gen `model`metric'uci' = .	
+			//double: a limit above 1.7e38 becomes missing in a float
+			cap gen double `model`metric'' = .
+			cap gen double `model`metric'lci' = .
+			cap gen double `model`metric'uci' = .	
 		}
 			
 		local modeles "`modeles' `model`metric''"
@@ -1087,7 +1147,7 @@ program define metapreg, eclass sortpreserve byable(recall)
 		if "`stratify'" != "" {
 			di as res _n "*********************************** Model for `stratalab' ***************************************" 
 		}
-		else {
+		else if "`header'" == "" {
 			di as res _n "**************************************************************************" 
 		}
 		
@@ -1176,9 +1236,9 @@ program define metapreg, eclass sortpreserve byable(recall)
 			mat `orouti' = J(1, 6, 1)
 			mat `poprrouti' = J(1, 6, 1)
 			mat `poprdouti' = J(1, 6, 0)
-			mat `poplrrouti' = J(1, 6, 1)
+			mat `poplrrouti' = J(1, 6, 0)
 			mat `poporouti' = J(1, 6, 1)
-			mat `poplorouti' = J(1, 6, 1)
+			mat `poplorouti' = J(1, 6, 0)
 			mat `exactorouti' = J(1, 4, .)
 			mat `exactlorouti' = J(1, 4, .)
 			
@@ -1288,7 +1348,7 @@ program define metapreg, eclass sortpreserve byable(recall)
 		}
 		
 		//Print model representation
-		print_model_description `depvars' , ///
+		if "`header'" == "" print_model_description `depvars' , ///
 			design(`design') model(`model') getmodeli(`getmodeli') link(`link') nu(`nu') studyid(`studyid') ///
 			cov(`cov') first(`first') i(`i') catregs(`catregs') varx(`varx') ///
 			typevarx(`typevarx') basecode(`basecode') nobs(`Nobs') nuniq(`Nuniq')
@@ -1378,8 +1438,11 @@ program define metapreg, eclass sortpreserve byable(recall)
 
 	//Results state (data, matrices, settings): shown now by metapreg_show, and available to replay later
 	local smooth "`smoothshow'"
+	
 	local mpanalysis "model p inference cov typevarx catreg continuous nsims inltest level modeles modellci modeluci event nonevent total studyid rid use neolabel by first design regressors link id cid es se lci uci grptotal aliasdesign ipair idpair assignment pcont depvars stratify enhance stat varx varxlabs scimethod mc interaction Comparator regexpression nu leftcollabel wtforce smoothok predok outplotall"
-	local mpdisplay "betweenpct sumtable dp power prediction itable graph sortby lcols rcols smooth outplot logscale subgroup summaryonly overall download wt fplot catpplot coptions foptions ciopts ooptions diamopts olineopts pointopts boxopts subline xline ovline texts astext xlabel pxlabel rxlabel sumstat cimethod box stats double xtick graphsave"
+	
+	local mpdisplay "het betweenpct sumtable dp power prediction itable graph sortby lcols rcols smooth outplot logscale subgroup summaryonly overall download wt fplot catpplot coptions foptions ciopts ooptions diamopts olineopts pointopts boxopts subline xline ovline texts astext xlabel pxlabel rxlabel sumstat cimethod box stats double xtick graphsave"
+	
 	local mproles "ecoout popabsout neoabsout neorawest hetout neordout poprdout nltestRD neorrout poprrout nltestRR neoorout poporout nltestOR exactabsout exactorout rrout rdout poplrrout orout poplorout absout absoutp mctest rawest matgof covmat"
 	//default file: one per Stata session (two sessions at once must not share it); the id is not a metapreg_*
 	//global, so it is not stored in (or restored from) a state file
@@ -1434,6 +1497,108 @@ program define metapreg, eclass sortpreserve byable(recall)
 		di 		`"{pmore}{stata "erase `bayesest'.dta":Click to erase the dataset}{p_end}"'
 	}
 end
+**++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+*Helper: takes noheader and nohet out of the remaining options (locals header, het, options of the caller)
+cap program drop mp_tabopts
+program define mp_tabopts
+	syntax [, noHEAder noHET *]
+	c_local header `header'
+	c_local het `het'
+	c_local options `"`options'"'
+end
+
+**++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+*Helper: sumtable() as a clean list of words; an unknown word is an error (local sumtable of the caller)
+*abs rd rr lrr or lor = conditional and population-averaged; con<m> = conditional only; pop<m> = population-averaged only
+cap program drop mp_sumtable
+program define mp_sumtable
+	args s
+	local s = subinstr(`"`s'"', char(34), " ", .)
+	local s = subinstr("`s'", ",", " ", .)
+	local s = subinstr("`s'", "|", " ", .)
+	local s = lower("`s'")
+	local known "none all logit"
+	foreach m in abs rd rr lrr or lor {
+		local known "`known' `m' con`m' pop`m'"
+	}
+	local s : list uniq s
+	local bad : list s - known
+	if "`bad'" != "" {
+		di as error "sumtable(): `bad' not allowed"
+		di as error "use none, all, logit, or abs rd rr lrr or lor (both summaries);"
+		di as error "with the prefix con: conditional only (e.g. conrr); with the prefix pop: population-averaged only (e.g. poprr)"
+		exit 198
+	}
+	//none together with other words: the tables asked for are shown
+	if `: word count `s'' > 1 {
+		local no "none"
+		local s : list s - no
+	}
+	c_local sumtable "`s'"
+end
+
+**++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+*Helper: exact odds ratio from exlogistic, model(hexact, exlogistic [memory(#)]); 1x4: estimate, SE, lower, upper
+*An error of exlogistic (e.g. r(459): more combinations than a double can count, about 1e308) is kept in metapreg_hexrc and shown with the table
+cap program drop mp_exlogistic
+program define mp_exlogistic
+	syntax , event(varname) total(varname) x(varname) touse(varname) or(name) lor(name) [group(varname) level(real 95)]
+	tempname ci b c
+	mat `or' = J(1, 4, .)
+	mat `lor' = J(1, 4, .)
+	local grp
+	if "`group'" != "" local grp "group(`group')"
+	cap exlogistic `event' `x' if `touse', binomial(`total') `grp' level(`level') $metapreg_hexmem
+	if _rc {
+		global metapreg_hexrc = _rc
+		exit
+	}
+	mat `ci' = e(ci)
+	estat se, coef
+	mat `b' = r(estimates)
+	estat se
+	mat `c' = r(estimates)
+	mat `lor' = (`b'[1, 1], `b'[2, 1], `ci'[1, 1], `ci'[2, 1])
+	local lo = cond(`ci'[1, 1] >= ., 0, exp(`ci'[1, 1]))
+	mat `or' = (`c'[1, 1], `c'[2, 1], `lo', exp(`ci'[2, 1]))
+end
+
+**++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+*Helper: conditional summary ratios (RR, OR) on the log scale, for sumtable(lrr lor)
+*frequentist: log estimate, and the SE, statistic and p-value of the ratio table (already those of the log ratio)
+*Bayesian: median and equal-tailed limits only (the log of the posterior mean, SD or HPD limits of the ratio is not
+*the posterior mean, SD or HPD limits of the log ratio)
+cap program drop mp_logcond
+program define mp_logcond
+	syntax , from(name) to(name) [full(name) bayesian]
+	tempname T
+	if "`bayesian'" != "" {
+		mat `T' = `full'[1..., 4..6]
+		mat colnames `T' = Median eti_Lower eti_Upper
+		forvalues r = 1(1)`=rowsof(`T')' {
+			forvalues c = 1(1)3 {
+				mat `T'[`r', `c'] = ln(`T'[`r', `c'])
+			}
+		}
+	}
+	else {
+		mat `T' = `from'
+		tempname e l u
+		forvalues r = 1(1)`=rowsof(`T')' {
+			scalar `e' = ln(`T'[`r', 1])
+			scalar `l' = ln(`T'[`r', 5])
+			scalar `u' = ln(`T'[`r', 6])
+			//a limit of the ratio too large or too small to store: the log limits are symmetric
+			if `u' == . & `l' != . & `e' != . scalar `u' = 2*`e' - `l'
+			if `l' == . & `u' != . & `e' != . scalar `l' = 2*`e' - `u'
+			mat `T'[`r', 1] = `e'
+			mat `T'[`r', 5] = `l'
+			mat `T'[`r', 6] = `u'
+		}
+	}
+	mat `to' = `T'
+end
+
 **++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 *Tables and plots from a results state (saved by metapreg after the fit). Called by metapreg, and by
 *  metapreg, replay [using(filename)] [display options]
@@ -1491,10 +1656,10 @@ program define metapreg_show, eclass
 		CIOpts(passthru) DIAMopts(passthru) OLineopts(passthru) POINTopts(passthru) BOXopts(passthru)
 		RCols(string) SORtby(string) LCols(string) SUBLine TEXts(real 1.0)
 		XLAbel(string asis) PXlabel(string asis) RXlabel(string asis) XLIne(passthru) XTick(passthru) graphsave(passthru) logscale
-		SMooth PREDiction BETWEENpct(real 10) * ];
+		SMooth PREDiction BETWEENpct(real 10) noHEAder noHET * ];
 	#delimit cr
 	
-	local mpdisplay "betweenpct sumtable dp power prediction itable graph sortby lcols rcols smooth outplot logscale subgroup summaryonly overall download wt fplot catpplot coptions foptions ciopts ooptions diamopts olineopts pointopts boxopts subline xline ovline texts astext xlabel pxlabel rxlabel sumstat cimethod box stats double xtick graphsave"
+	local mpdisplay "het betweenpct sumtable dp power prediction itable graph sortby lcols rcols smooth outplot logscale subgroup summaryonly overall download wt fplot catpplot coptions foptions ciopts ooptions diamopts olineopts pointopts boxopts subline xline ovline texts astext xlabel pxlabel rxlabel sumstat cimethod box stats double xtick graphsave"
 	
 	if "`replay'" == "" & `"`state'"' == "" {
 		di as error "metapreg, replay [using(filename)]: replay the tables and plots of an earlier run"
@@ -1529,6 +1694,7 @@ program define metapreg_show, eclass
 		}
 	}
 	mata: metapreg_stateload(`"`stem'.mpr"', "`skip'")
+	mp_sumtable `"`sumtable'"'
 	//ib#.: rows of the levels back in natural order (the base was coded first for the fit)
 	if "$metapreg_fvbasepos" != "" {
 		foreach role in ecoout popabsout neoabsout neorawest hetout neordout poprdout neorrout poprrout neoorout poporout exactabsout exactorout rrout rdout poplrrout orout poplorout absout absoutp rawest {
@@ -1594,24 +1760,29 @@ program define metapreg_show, eclass
 		neorrout(`neorrout') poprrout(`poprrout') nltestrr(`nltestRR') ///
 		neoorout(`neoorout') poporout(`poporout') nltestor(`nltestOR') ///
 		exactabsout(`exactabsout') exactorout(`exactorout') inltest(`inltest') `prediction' level(`level') ///
-		link(`link') design(`design') armlabs(`vpcarmlabs')
+		link(`link') design(`design') `het' armlabs(`vpcarmlabs') ///
+		rrout(`rrout') orout(`orout') poplrrout(`poplrrout') poplorout(`poplorout')
 
 	
 	//IPD: what the population-averaged rows of the categorical covariates are
-	if "$metapreg_stdrows" != "" & "`sumtable'" != "none" {
+	local poptab = "`sumtable'" == ""
+	foreach t of local sumtable {
+		if !inlist("`t'", "none", "logit") & substr("`t'", 1, 3) != "con" local poptab 1
+	}
+	if "$metapreg_stdrows" != "" & `poptab' {
 		di as txt "NOTE: IPD: conditional rows = the covariate's effect for an average study, other covariates fixed (adjusted);"
 		di as txt "      population-averaged rows of categorical covariates standardized (option standardize): every individual"
 		di as txt "      set to the level (other covariates as observed), averaged within each study, then over the studies"
 	}
-	else if "$metapreg_ipdrows" != "" & "`catreg'" != "" & "`sumtable'" != "none" {
+	else if "$metapreg_ipdrows" != "" & "`catreg'" != "" & `poptab' {
 		di as txt "NOTE: IPD: population-averaged rows of categorical covariates = the individuals with the level, as observed"
 		di as txt "      (their own covariates and studies; not adjusted). Adjusted contrasts: the conditional rows"
 		if "$metapreg_standardize" != "" di as txt "      (standardize: only for the general design without by(), at() or interaction)"
 	}
 	
-	//IPD: within- and between-study effects of the split covariates
+	//IPD: within- and between-study effects of the split covariates (not with nohet and sumtable(none) together)
 	cap confirm matrix `ecoout'
-	if _rc == 0 {
+	if _rc == 0 & !("`het'" != "" & "`sumtable'" == "none") {
 		ipd_ecoprint, matrix(`ecoout') betweenpct(`betweenpct') level(`level')
 	}
 	
@@ -1631,19 +1802,29 @@ program define metapreg_show, eclass
 	local catdropg "$metapreg_catdrop"
 	local catregshow : list catreg - catdropg
 	if "`itable'" == "" | "`graph'" == "" {		
-		itable_graph_loop `modeles' `modellci' `modeluci' `event' `nonevent' `total' `studyid' `rid'  `use' `neolabel' , master(`master') ///
+		//only the options that have a value: Stata 14 accepts at most 70 options in one call
+		local igopts
+		foreach o in aliasdesign by first ipair idpair assignment sortby regressors coptions foptions ciopts ///
+			ooptions diamopts olineopts pointopts boxopts lcols rcols xlabel pxlabel rxlabel varxlabs ///
+			varx typevarx sumstat cimethod leftcollabel {
+			if `"``o''"' != "" local igopts `"`igopts' `o'(``o'')"'
+		}
+		foreach o in p pcont power {
+			if "``o''" != "0" & "``o''" != "" local igopts `"`igopts' `o'(``o'')"'
+		}
+		if "`catregshow'" != "" local igopts `"`igopts' catreg(`catregshow')"'
+		itable_graph_loop `modeles' `modellci' `modeluci' `event' `nonevent' `total' `studyid' `rid' `use' `neolabel' , master(`master') ///
 			outplot(`outplot') id(`id') cid(`cid') es(`es') se(`se') lci(`lci') uci(`uci') grptotal(`grptotal') ///
-			design(`design') aliasdesign(`aliasdesign') `logscale' `subgroup' by(`by') first(`first') ///
-			ipair(`ipair') idpair(`idpair') assignment(`assignment') p(`p') pcont(`pcont') ///
-			depvars(`depvars') sortby(`sortby') regressors(`regressors') level(`level') power(`power')  ///
-			`smooth' `summaryonly'  `overall' `download' `stratify' `enhance'  stat(`stat') ///
+			design(`design') `logscale' `subgroup' ///
+			depvars(`depvars') level(`level') ///
+			`smooth' `summaryonly' `overall' `download' `stratify' `enhance' stat(`stat') ///
 			rrout(`rrout') poprrout(`poprrout') rdout(`rdout') poprdout(`poprdout') poplrrout(`poplrrout') orout(`orout') poporout(`poporout') ///
 			poplorout(`poplorout') exactorout(`exactorout') absout(`absout') popabsout(`popabsout') exactabsout(`exactabsout') ///
-			absoutp(`absoutp') hetout(`hetout') dp(`dp') model(`model') `wt' `graph' `fplot' `catpplot' coptions(`coptions') foptions(`foptions') ciopts(`ciopts') ooptions(`ooptions') ///
-			diamopts(`diamopts') olineopts(`olineopts') pointopts(`pointopts') boxopts(`boxopts')  `subline' `xline' `ovline' lcols(`lcols') rcols(`rcols') ///
-			texts(`texts') astext(`astext') xlabel(`xlabel') pxlabel(`pxlabel') rxlabel(`rxlabel') varxlabs(`varxlabs') varx(`varx') ///
-			typevarx(`typevarx') catreg(`catregshow') sumstat(`sumstat') cimethod(`cimethod') scimethod(`scimethod') inference(`inference') `itable' leftcollabel(`leftcollabel') `prediction' ///
-			`box' `stats' `double' `xtick' `graphsave'
+			absoutp(`absoutp') hetout(`hetout') dp(`dp') model(`model') `wt' `graph' `fplot' `catpplot' ///
+			 `subline' `xline' `ovline' ///
+			texts(`texts') astext(`astext') ///
+			 scimethod(`scimethod') inference(`inference') `itable' `prediction' ///
+			`box' `stats' `double' `xtick' `graphsave' `igopts'
 	}
 		
 	//Show the model comparison results
@@ -1721,8 +1902,7 @@ program define metapreg_show, eclass
 	
 	if "`replay'" != "" restore
 end
-**++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-*Helper: Stratification logic
+
 **++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 *comparative: every study (x by) needs both levels of the first covariate. Rows per arm may be several
 *(covariate patterns, IPD). Stop and name the studies, with an if-condition to exclude them.
@@ -1745,8 +1925,7 @@ program define check_arms, rclass sortpreserve
 	local flab : value label `first'
 	qui levelsof `gid' if `tag' & !`nlev', local(badg)
 	foreach g of local badg {
-		qui sum `first' if `gid' == `g', meanonly
-		local lv = r(min)
+		qui levelsof `first' if `gid' == `g', local(lv) clean
 		if "`flab'" != "" local lvs : label `flab' `lv'
 		else local lvs "`lv'"
 		qui levelsof `studyid' if `gid' == `g', local(sname) clean
@@ -1772,21 +1951,32 @@ program define check_arms, rclass sortpreserve
 		exit 459
 	}
 	
-	//zero events in an arm: note only
+	//zero events: the number of studies per arm, and in both arms (double-zero)
+	tempvar tarm nzero
 	local zero
-	qui levelsof `gid' if `sev' == 0, local(zg)
-	foreach g of local zg {
-		qui levelsof `studyid' if `gid' == `g', local(sname) clean
-		qui levelsof `first' if `gid' == `g' & `sev' == 0, local(zl)
-		foreach lv of local zl {
-			if "`flab'" != "" local lvs : label `flab' `lv'
-			else local lvs "`lv'"
-			local zero `"`zero' `=strtrim(`"`sname'"')' (`first' = `lvs');"'
-		}
+	qui {
+		egen byte `tarm' = tag(`gid' `first')
+		bysort `gid': egen double `nzero' = total(`event')
+		count if `tag'
+		local nst = r(N)
+		count if `tag' & `nzero' == 0
+		local ndz = r(N)
+		levelsof `first', local(zl)
+	}
+	local strfirst = (substr("`: type `first''", 1, 3) == "str")
+	foreach lv of local zl {
+		if `strfirst' qui count if `tarm' & `first' == `"`lv'"' & `sev' == 0
+		else qui count if `tarm' & `first' == `lv' & `sev' == 0
+		if r(N) == 0 continue
+		local nz = r(N)
+		if "`flab'" != "" local lvs : label `flab' `lv'
+		else local lvs "`lv'"
+		if `"`zero'"' != "" local zero `"`zero', "'
+		local zero `"`zero'`nz' (`first' = `lvs')"'
 	}
 	if `"`zero'"' != "" {
-		di as txt _n "NOTE: zero events in:`zero'"
-		di as txt "      The study estimates for these arms rely on the model."
+		local unit = cond("`by'" == "", "studies", "studies (by `by')")
+		di as txt _n `"NOTE: `nst' `unit'; with zero events: `zero'; in both arms (double-zero): `ndz'"'
 	}
 	
 	//several rows per study arm (covariate patterns)?
@@ -1816,7 +2006,8 @@ program define check_stratum_count, rclass
         drop `uniq'
     }
     else {
-        quietly count
+        //rows of the data only: after the strata the dataset can hold the empty rows added for the simulations (nsims)
+        quietly count if !missing(`studyid')
         local Nobs = r(N)
         if inlist("`design'", "mcbnetwork", "pcbnetwork") {
             local Nobs = `Nobs'*0.5
@@ -1901,7 +2092,6 @@ cap program drop validate_by
 program define validate_by, rclass
 
     syntax varlist , BY(varname) 
-
     
 	local nlevels 0
 	
@@ -1944,7 +2134,7 @@ program define validate_by, rclass
     local byvar "`by'"
     
     quietly levelsof `by', local(codelevels)
-    local nlevels = r(r)
+    local nlevels : word count `r(levels)'
 
     return local byvar "`byvar'"
     return local nlevels "`nlevels'"
@@ -2079,7 +2269,13 @@ program define prepare_study_label, rclass
                 gen `neolabel' = `studyid'
             }
             else {
-                gen `neolabel' = string(`studyid')
+                //labelled study number: the label; values without a label: the number
+                local studyvl : value label `studyid'
+                if "`studyvl'" != "" {
+                    decode `studyid', gen(`neolabel')
+                    replace `neolabel' = string(`studyid') if `neolabel' == ""
+                }
+                else gen `neolabel' = string(`studyid')
             }
 			
 			local studylb: variable label `studyid'
@@ -2122,6 +2318,27 @@ program define prepare_study_label, rclass
 end
 
 **++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+*Helper: does this bayesmh know the square-root priors (StataNow 19)? Called in Stata 19+ only
+cap program drop tauprior_check
+program define tauprior_check, rclass
+	//in a separate frame: the data are already preserved at this point, so preserve is not allowed
+	local tpavail 0
+	tempname tpfr
+	frame create `tpfr'
+	qui frame `tpfr' {
+		set obs 2
+		gen double y = _n
+		cap version 19: bayesmh y, likelihood(normal({v})) prior({y:_cons}, normal(0, 1)) prior({v}, sqrthalfnormal(0, 1)) dryrun
+		local tpavail = (_rc == 0)
+		if `tpavail' {
+			cap version 19: bayesmh y, likelihood(normal({v})) prior({y:_cons}, normal(0, 1)) prior({v}, sqrthalfcauchy(0, 1)) dryrun
+			local tpavail = (_rc == 0)
+		}
+	}
+	frame drop `tpfr'
+	return scalar tpavail = `tpavail'
+end
+**++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 *Helper: Validate inference
 cap program drop validate_inference
 program define validate_inference, rclass
@@ -2137,6 +2354,10 @@ program define validate_inference, rclass
 	
 	//Check and set bayesian options
 	if "`inference'" == "bayesian" {
+		if c(stata_version) < 16.1 {
+			di as error "inference(bayesian) requires Stata 16.1 or later"
+			exit 9
+		}
 		metabayesoptscheck, `modelopts'
 		local modelopts = r(modelopts)
 		local nsims = r(mcmcsize)
@@ -2360,6 +2581,10 @@ cap program drop validate_model
 program define validate_model, rclass
     syntax , [MODEL(string)]  
 
+    global metapreg_hexpool
+    global metapreg_hexlog
+    global metapreg_hexmem
+    global metapreg_hexrc
     // Mixed or random treated synonymously
     local model = lower("`model'")
     if "`model'" == "" {
@@ -2379,6 +2604,22 @@ program define validate_model, rclass
     }
     else if strpos("`model'", "h") == 1 {
         local model "hexact"
+        //hexact, exlogistic [memory(#)]: the exact OR from exlogistic instead of the Mata function (same results)
+        if strpos(lower("`modelopts'"), "exlog") {
+            global metapreg_hexlog 1
+            if ustrregexm(lower("`modelopts'"), "mem[a-z]*\([^)]*\)") {
+                global metapreg_hexmem = ustrregexs(0)
+                local modelopts = ustrregexra(lower("`modelopts'"), "mem[a-z]*\([^)]*\)", "")
+            }
+            local modelopts = ustrregexra(lower("`modelopts'"), "exlog[a-z]*", "")
+            local modelopts = strtrim("`modelopts'")
+        }
+        //hexact, pooled: arms pooled over the studies; default (comparative): conditioned on the study
+        if strpos(lower("`modelopts'"), "pool") {
+            global metapreg_hexpool 1
+            local modelopts = ustrregexra(lower("`modelopts'"), "pool[a-z]*", "")
+            local modelopts = strtrim("`modelopts'")
+        }
     }
     else if strpos("`model'", "cr") == 1 {
         local model "crbetabin"
@@ -2579,7 +2820,7 @@ program define print_model_description
     if "`design'" == "abnetwork" {
         di as res "{phang}`first' ~ N(0, sigma2){p_end}"
         quietly levelsof `first', local(codelevels)
-        local nfirst = r(r)
+        local nfirst : word count `r(levels)'
     }
 
     * IPD: individual-level covariates split into within- and between-study parts
@@ -2859,11 +3100,12 @@ program define print_summtables
         neorrout(name) poprrout(name) nltestrr(name) ///
         neoorout(name) poporout(name) nltestor(name) ///
         exactabsout(name) exactorout(name) inltest(string) prediction level(integer 95) ///
-        link(string) design(string) armlabs(string asis)]
+        link(string) design(string) noHET armlabs(string asis) ///
+        rrout(name) orout(name) poplrrout(name) poplorout(name)]
 
     //Prediction columns (7-11) of the RR/RD/OR summaries only with the prediction option
     if "`prediction'" == "" {
-        foreach m in poprdout poprrout poporout {
+        foreach m in poprdout poprrout poporout poplrrout poplorout {
             if "``m''" == "" continue
             cap confirm matrix ``m''
             if _rc continue
@@ -2875,45 +3117,102 @@ program define print_summtables
         }
     }
 
+    //Tables asked for. abs rd rr lrr or lor: conditional and population-averaged; con<m>, pop<m>: only that one.
+    //sumtable() empty or all: logit abs rd rr or (the log ratios only on request)
+    local every = "`sumtable'" == "" | `: list posof "all" in sumtable' > 0
+    local wlogit = `every' | `: list posof "logit" in sumtable' > 0
+    foreach m in abs rd rr lrr or lor {
+        local def = `every' & !inlist("`m'", "lrr", "lor")
+        foreach k in con pop {
+            local w`k'`m' = `def' | `: list posof "`m'" in sumtable' > 0 | `: list posof "`k'`m'" in sumtable' > 0
+        }
+    }
+
     // === Exact fixed effect models ===
     if "`model'" == "hexact" {
-        if strpos("`sumtable'", "abs") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == "") {
+        global metapreg_exactnote "arms pooled over the studies"
+        if "`design'" == "comparative" & "$metapreg_hexpool" == "" global metapreg_exactnote "conditioned on the study"
+        if "$metapreg_hexlog" != "" global metapreg_exactnote "$metapreg_exactnote (exlogistic)"
+        if `wconabs' {
             printmat, matrixout(`exactabsout') type(exactabs) p(`p') dp(`dp') power(`power') `continuous' model(`model') inference(`inference')
         }
 
-        if (strpos("`sumtable'", "or") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == "")) & ("`catreg'" != "" | "`typevarx'" == "i" ) {
+        if "`catreg'" != "" | "`typevarx'" == "i" {
             cap confirm matrix `exactorout'
             if _rc == 0 {
-                printmat, matrixout(`exactorout') type(exactor) p(`p') dp(`dp') power(`power') model(`model')
+                if `wconor' | `wconlor' {
+                    local exnone 0
+                    local exmue 0
+                    forvalues r = 1(1)`=rowsof(`exactorout')' {
+                        if `exactorout'[`r', 1] >= . local exnone 1
+                        else if `exactorout'[`r', 2] >= . local exmue 1
+                    }
+                    if "$metapreg_hexrc" != "" {
+                        if "$metapreg_hexrc" == "459" di as txt _n "NOTE: too many patients and events for exlogistic (r(459), its counter overflows). Use model(hexact): same method, no such limit"
+                        else di as txt _n "NOTE: exlogistic stopped with error r($metapreg_hexrc). Try more memory, e.g. model(hexact, exlogistic memory(500m)), or use model(hexact): same method"
+                    }
+                    else if `exnone' di as txt _n "NOTE: odds ratio missing: the studies carry no information on the comparison"
+                    if `exmue' di as txt _n "NOTE: odds ratio without SE: all events in one arm, median unbiased estimate"
+                }
+                if `wconor' printmat, matrixout(`exactorout') type(exactor) p(`p') dp(`dp') power(`power') model(`model')
+                if `wconlor' {
+                    //Mean SE Lower Upper: the SE of the OR is OR*SE(log OR)
+                    tempname exlor
+                    mat `exlor' = `exactorout'
+                    forvalues r = 1(1)`=rowsof(`exlor')' {
+                        mat `exlor'[`r', 2] = `exlor'[`r', 2]/`exlor'[`r', 1]
+                        foreach c in 1 3 4 {
+                            mat `exlor'[`r', `c'] = ln(`exlor'[`r', `c'])
+                        }
+                    }
+                    printmat, matrixout(`exlor') type(exactlor) p(`p') dp(`dp') model(`model')
+                }
             }
+        }
+        if !`every' {
+            local nomet
+            foreach m in popabs rd conrd poprd rr conrr poprr lrr conlrr poplrr popor poplor {
+                if `: list posof "`m'" in sumtable' local nomet "`nomet' `m'"
+            }
+            if "`nomet'" != "" di as txt _n "NOTE: sumtable(`=strtrim("`nomet'")'): not available with exact inference (abs, or and lor are)"
         }
         exit
     }
 
     // === Random-effects / other models ===
 	//Between-study variance components
-    if strpos("`model'", "random") != 0 | "`model'" == "betabin" {
+    if (strpos("`model'", "random") != 0 | "`model'" == "betabin") & "`het'" == "" {
         printmat, matrixout(`hetout') type(het) dp(`dp') model(`model')
         //cov(freeint): fixed study intercepts, no tau2 -> no latent partition
         if strpos("`model'", "random") != 0 & "`cov'" != "freeint" cap noi metapreg_vpc, hetout(`hetout') link(`link') design(`design') ///
             cov(`cov') armlabs(`armlabs')
     }
 
+    //tables asked for by name that do not exist for this model
+    local nofree
+    local nopop
+    local nocat
+
 	//Raw estimates
-    if strpos("`sumtable'", "logit") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == "") {
+    if `wlogit' {
         if "`cov'" != "freeint" {
             printmat, matrixout(`neorawest') type(raw) p(`p') dp(`dp') power(`power') `continuous' model(`model') inference(`inference')
         }
+        else local nofree "`nofree' logit"
     }
 	
 	//Proportions
-    if strpos("`sumtable'", "abs") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == ""){
-		//Conditional estimates
+    //Conditional estimates
+    if `wconabs' {
         if "`cov'" != "freeint" {
             printmat, matrixout(`neoabsout') type(abs) p(`p') dp(`dp') power(`power') `continuous' model(`model') inference(`inference')
         }
-		//Marginal estimates
-        if !inlist("`model'", "betabin", "hexact") {
+        else local nofree "`nofree' abs"
+    }
+    //Marginal estimates
+    if `wpopabs' {
+        cap confirm matrix `popabsout'
+        if _rc == 0 & !inlist("`model'", "betabin", "hexact") {
             //Prediction columns only with the prediction option
             tempname popabsprint
             mat `popabsprint' = `popabsout'
@@ -2922,6 +3221,7 @@ program define print_summtables
             }
             printmat, matrixout(`popabsprint') type(popabs) dp(`dp') power(`power') nsims(`nsims') model(`model') level(`level')
         }
+        else local nopop "`nopop' abs"
     }
 
     //cov(freeint): stratified intercepts, no typical study. The conditional contrast on the scale of the link does
@@ -2931,77 +3231,73 @@ program define print_summtables
     local cndrr = "`cov'" != "freeint" | "`link'" == "log"
     local cndor = "`cov'" != "freeint" | "`link'" == "logit" | "`link'" == ""
     local anyctr = ("`catreg'" != "" | "`typevarx'" == "i" | "$metapreg_atcontrast" != "")
+    local nlrd 0
+    local nlrr 0
+    local nlor 0
 
-    // === Risk Difference ===
-    if strpos("`sumtable'", "rd") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == "") {
-        if `anyctr' {
-            cap confirm matrix `neordout'
-            if _rc == 0 & `cndrd' {
-                printmat, matrixout(`neordout') type(rd) p(`p') dp(`dp') power(`power') model(`model') inference(`inference')
+    // === Risk difference, risk ratio, odds ratio; log ratios (lrr, lor) on request ===
+    foreach m in rd rr lrr or lor {
+        if !`wcon`m'' & !`wpop`m'' continue
+        //no categorical covariate: nothing to compare (no ratios were computed)
+        local noctr = !`anyctr'
+        if strtrim("`catreg'") == "" {
+            local nmat 0
+            foreach x in `neorrout' `poprrout' `neoorout' {
+                cap confirm matrix `x'
+                if _rc == 0 local ++nmat
             }
+            if `nmat' == 0 local noctr 1
+        }
+        if `noctr' {
+            local nocat "`nocat' `m'"
+            continue
+        }
+        //b: the measure the log ratio comes from
+        local b "`m'"
+        if "`m'" == "lrr" local b "rr"
+        if "`m'" == "lor" local b "or"
 
-            if "`inltest'" == "yes" & `cndrd' {
-                cap confirm matrix `nltestrd'
-                if _rc == 0 {
-                    printmat, matrixout(`nltestrd') type(rde) dp(`dp') inference(`inference')
+        //Conditional
+        if `wcon`m'' & !`cnd`b'' local nofree "`nofree' `m'"
+        if `wcon`m'' & `cnd`b'' {
+            cap confirm matrix `neo`b'out'
+            if _rc == 0 {
+                if "`m'" == "`b'" {
+                    printmat, matrixout(`neo`b'out') type(`m') p(`p') dp(`dp') power(`power') model(`model') inference(`inference')
+                }
+                else {
+                    tempname log`b'
+                    if "`inference'" == "bayesian" mp_logcond, from(`neo`b'out') full(``b'out') to(`log`b'') bayesian
+                    else mp_logcond, from(`neo`b'out') to(`log`b'')
+                    printmat, matrixout(`log`b'') type(`m') p(`p') dp(`dp') model(`model') inference(`inference')
                 }
             }
-
-            if !inlist("`model'", "betabin", "hexact") {
-                cap confirm matrix `poprdout'
+            //the test of equal ratios is the same for the ratio and its log: shown once
+            if "`inltest'" == "yes" & !`nl`b'' {
+                cap confirm matrix `nltest`b''
                 if _rc == 0 {
-                    printmat, matrixout(`poprdout') type(poprd) p(`p') dp(`dp') power(`power') model(`model') nsims(`nsims') level(`level')
+                    printmat, matrixout(`nltest`b'') type(`b'e) dp(`dp') inference(`inference')
+                    local nl`b' 1
                 }
             }
+        }
+
+        //Population-averaged
+        if `wpop`m'' {
+            cap confirm matrix `pop`m'out'
+            if _rc == 0 & !inlist("`model'", "betabin", "hexact") {
+                local pw = cond("`m'" == "`b'", `power', 0)
+                printmat, matrixout(`pop`m'out') type(pop`m') p(`p') dp(`dp') power(`pw') model(`model') nsims(`nsims') level(`level')
+            }
+            else local nopop "`nopop' `m'"
         }
     }
 
-    // === Risk Ratio ===
-    if strpos("`sumtable'", "rr") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == ""){
-        if `anyctr' {
-            cap confirm matrix `neorrout'
-            if _rc == 0 & `cndrr' {
-                printmat, matrixout(`neorrout') type(rr) p(`p') dp(`dp') power(`power') model(`model') inference(`inference')
-            }
-
-            if "`inltest'" == "yes" & `cndrr' {
-                cap confirm matrix `nltestrr'
-                if _rc == 0 {
-                    printmat, matrixout(`nltestrr') type(rre) dp(`dp') inference(`inference')
-                }
-            }
-
-            if !inlist("`model'", "betabin", "hexact") {
-                cap confirm matrix `poprrout'
-                if _rc == 0 {
-                    printmat, matrixout(`poprrout') type(poprr) p(`p') dp(`dp') power(`power') model(`model') nsims(`nsims') level(`level')
-                }
-            }
-        }
-    }
-
-    // === Odds Ratio ===
-    if strpos("`sumtable'", "or") != 0 |  strpos("`sumtable'", "all") != 0  | ("`sumtable'" == "") {
-        if `anyctr' {
-            cap confirm matrix `neoorout'
-            if _rc == 0 & `cndor' {
-                printmat, matrixout(`neoorout') type(or) p(`p') dp(`dp') power(`power') model(`model') inference(`inference')
-            }
-
-            if "`inltest'" == "yes" & `cndor' {
-                cap confirm matrix `nltestor'
-                if _rc == 0 {
-                    printmat, matrixout(`nltestor') type(ore) dp(`dp') inference(`inference')
-                }
-            }
-
-            if !inlist("`model'", "betabin", "hexact") {
-                cap confirm matrix `poporout'
-                if _rc == 0 {
-                    printmat, matrixout(`poporout') type(popor) p(`p') dp(`dp') power(`power') model(`model') nsims(`nsims') level(`level')
-                }
-            }
-        }
+    //only when the tables were asked for by name (the default and all show what there is)
+    if !`every' {
+        if "`nocat'" != "" di as txt _n "NOTE: sumtable(): no `=strtrim("`nocat'")' table, the model has no categorical covariate (or at() contrast)"
+        if "`nofree'" != "" di as txt _n "NOTE: sumtable(): no conditional `=strtrim("`nofree'")' table with cov(freeint) (no typical study)"
+        if "`nopop'" != "" di as txt _n "NOTE: sumtable(): no population-averaged `=strtrim("`nopop'")' table for this model"
     }
 end
 
@@ -3235,18 +3531,26 @@ end
 *++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 cap program drop itable_graph_loop
 program define itable_graph_loop
-    syntax varlist, master(string asis) [outplot(string asis) id(name) cid(name) es(name) se(name) lci(name) uci(name) grptotal(name) ///
-        design(string) aliasdesign(string) logscale noSUBgroup by(varname) first(varname) ///
-		ipair(varname) idpair(varname) assignment(varname)  ///
-        depvars(varlist) sortby(string) regressors(varlist) p(integer 0) power(integer 0) pcont(integer 0) level(string)   ///
-		smooth summaryonly noOVErall download stratify enhance stat(string) ///
-        rrout(name) poprrout(name) rdout(name) poprdout(name) poplrrout(name) orout(name) poporout(name) ///
-        poplorout(string) exactorout(string) absout(string) popabsout(string) exactabsout(string) ///
-		absoutp(name) hetout(name) dp(integer 2) model(string) noWT noGRaph noFPlot catpplot coptions(string asis) foptions(string asis) ciopts(string asis) ooptions(string asis) ///
-        diamopts(string asis) olineopts(string asis) pointopts(string asis) BOXOpts(string asis)  subline XLIne(passthru) noOVLine lcols(varlist) rcols(varlist) ///
-        texts(string) astext(string) xlabel(string asis) pxlabel(string asis) rxlabel(string asis) varxlabs(string asis) varx(varname) ///
-		typevarx(string) catreg(varlist) sumstat(string asis) cimethod(string asis) scimethod(string) inference(string) noITAble noBOX leftcollabel(string asis) prediction ///
-		noSTats DOUBLE XTick(passthru) GRAPHSave(passthru)]
+    //in two steps: Stata 14 allows at most 70 options in one syntax statement
+    syntax varlist, master(string asis) [ ///
+		outplot(string asis) coptions(string asis) foptions(string asis) ciopts(string asis) ///
+		ooptions(string asis) diamopts(string asis) olineopts(string asis) pointopts(string asis) ///
+		BOXOpts(string asis) XLIne(passthru) xlabel(string asis) pxlabel(string asis) rxlabel(string asis) ///
+		varxlabs(string asis) sumstat(string asis) cimethod(string asis) leftcollabel(string asis) ///
+		XTick(passthru) GRAPHSave(passthru) id(name) cid(name) es(name) se(name) lci(name) uci(name) ///
+		grptotal(name) design(string) aliasdesign(string) logscale noSUBgroup by(varname) first(varname) ///
+		ipair(varname) idpair(varname) assignment(varname) depvars(varlist) sortby(string) regressors(varlist) ///
+		p(integer 0) *]
+	local mpvarlist `varlist'
+	local 0 `", `options'"'
+	syntax [, ///
+		power(integer 0) pcont(integer 0) level(string) smooth summaryonly noOVErall download stratify enhance ///
+		stat(string) rrout(name) poprrout(name) rdout(name) poprdout(name) poplrrout(name) orout(name) ///
+		poporout(name) poplorout(string) exactorout(string) absout(string) popabsout(string) exactabsout(string) ///
+		absoutp(name) hetout(name) dp(integer 2) model(string) noWT noGRaph noFPlot catpplot subline noOVLine ///
+		lcols(varlist) rcols(varlist) texts(string) astext(string) varx(varname) typevarx(string) catreg(varlist) ///
+		scimethod(string) inference(string) noITAble noBOX prediction noSTats DOUBLE]
+	local varlist `mpvarlist'
 	
 	//Assign the local macros
 	tokenize `varlist'
@@ -3475,7 +3779,7 @@ program define metric_logic, rclass
 
     if "`design'" == "abnetwork" {
         quietly levelsof `first', local(codelevels)
-        local ngroups = r(r)
+        local ngroups : word count `r(levels)'
 
         if "`aliasdesign'" != "" {
             cap assert `ngroups' == 2
@@ -4006,9 +4310,9 @@ program define metapregci, rclass
 		if "`outplot'" != "abs" {
 			if "`abnetwork'" != "" & "`aliasdesign'" == "" {
 				gen `id' = _n
-				gen `es' = .
-				gen `lci' = .
-				gen `uci' = .
+				gen double `es' = .
+				gen double `lci' = .
+				gen double `uci' = .
 			}
 			if "`mcbnetwork'`mpair'" != ""   { 
 				if strpos("`outplot'", "rr") != 0 {
@@ -4046,6 +4350,19 @@ program define metapregci, rclass
 				if "`=`studyid'[1]'" != "`=`studyid'[2]'" {
 					di as error "Data not properly sorted. `studyid' in row 1 and 2 should be the same. "
 					exit _rc, STATA
+				}
+				
+				//headings of the lcols()/rcols() variables, read before the reshape replaces the variable labels
+				local hdvars "`lcols' `rcols'"
+				local hdvars : list uniq hdvars
+				local hdk = 0
+				foreach v of local hdvars {
+					local ++hdk
+					local hdname`hdk' = subinstr("`v'", "_", " ", .)
+					local hdname`hdk' = ustrupper(usubstr("`hdname`hdk''", 1, 1)) + usubstr("`hdname`hdk''", 2, .)
+					local hdlab`hdk' : variable label `v'
+					local hdlab`hdk' = subinstr(`"`hdlab`hdk''"', `"""', "", .)
+					if "`hdlab`hdk''" == "" | "`hdlab`hdk''" == "`v'" local hdlab`hdk' "`hdname`hdk''"
 				}
 				
 				widesetup `event' `total' `confounders' , sid(`id') idpair(`idpair') sortby(`sortby')
@@ -4094,6 +4411,21 @@ program define metapregci, rclass
 						label var `v'_`cc0' "`v'_`newcc0'"
 						rename `v'1 `v'_`cc1'
 						label var `v'_`cc1' "`v'_`newcc1'"
+						
+						//two-row heading in the plot (metapplot): variable over arm; all-lowercase arm labels are capitalised
+						local hdk : list posof "`v'" in hdvars
+						if `hdk' > 0 {
+							forvalues hda = 0/1 {
+								local hdarm "`newcc`hda''"
+								if "`hdarm'" == ustrlower("`hdarm'") {
+									local hdarm = ustrupper(usubstr("`hdarm'", 1, 1)) + usubstr("`hdarm'", 2, .)
+								}
+								char `v'_`cc`hda''[metapreg_hdvar] "`v'"
+								char `v'_`cc`hda''[metapreg_hdlab] "`hdlab`hdk''"
+								char `v'_`cc`hda''[metapreg_hdname] "`hdname`hdk''"
+								char `v'_`cc`hda''[metapreg_hdarm] "`hdarm'"
+							}
+						}
 					}
 					
 					//Add the weights
@@ -4509,7 +4841,7 @@ program define preg, rclass
 	local sd = r(sd)
 	
 	//Frequentist: warn when the fit is degenerate (missing or very large standard errors), e.g. sparse/zero-event data
-	if "`inference'" == "frequentist" {
+	if "`inference'" == "frequentist" & "`model'" != "hexact" & "`getmodel'" != "hexact" {
 		cap mata: st_local("degenerate", strofreal(metapreg_degenerate()))
 		if "`degenerate'" == "1" {
 			di as txt _n "NOTE: The frequentist fit looks degenerate: the standard errors of some fixed-effect estimates could not be"
@@ -5351,8 +5683,9 @@ program define mcpreg, rclass
 		//LR tests need the same likelihood approximation in every model: the fallback chain can end in laplace for
 		//the full model but fit a reduced model with quadrature (bcg: null 139.69 vs 142.29 with laplace throughout)
 		local fullnq = "`e(n_quad)'"
+		local fullint = "`e(intmethod)'"   //melogit: the adaptive quadrature with 7 or 15 points is the same approximation
 		local mcintopt
-		if ("`e(intmethod)'" == "laplace" | "`fullnq'" == "1") & strpos(`"`modelopts'"', "lapl") == 0 & strpos(`"`modelopts'"', "intme") == 0 {
+		if ("`e(intmethod)'" == "laplace" | "`e(laplace)'" != "" | "`fullnq'" == "1") & strpos(`"`modelopts'"', "lapl") == 0 & strpos(`"`modelopts'"', "intme") == 0 {
 			local mcintopt "intmethod(laplace)"
 		}
 	}
@@ -5425,7 +5758,7 @@ program define mcpreg, rclass
 			cov(`newcov') link(`link') p(`p') inference(`inference') ///
 			refsampling(`refsampling') bayesest(`bayesest'_mc) `progress'*/
 		 if "`inference'" == "frequentist" {	
-			//same engine as the full model (fitmodel_frequentist: fallback chain melogit -> meqrlogit -> laplace)
+			//same engine as the full model (fitmodel_frequentist: fallback chain melogit -> other starts/points -> laplace)
 			`echo' fitmodel_frequentist `outcome' `total' if `touse', `modelopts' model(`model')  ///
 				regexpression(`nureduced') sid(`sid') studyid(`studyid') level(`level')  nested(`first') `abnetwork'  `comparative' `mpair' ///
 				cov(`newcov') link(`link') p(`p') `progress' `slopevar' `mcintopt'
@@ -5451,7 +5784,7 @@ program define mcpreg, rclass
 			
 			//LR test the model
 			//same approximation as the full model (n_quad), else no LR test
-			local mcsameq = ("`e(n_quad)'" == "`fullnq'") | ("`mcintopt'" != "" & "`e(intmethod)'" == "laplace")
+			local mcsameq = ("`e(n_quad)'" == "`fullnq'") | ("`fullint'" != "" & "`e(intmethod)'" == "`fullint'") | ("`mcintopt'" != "" & ("`e(intmethod)'" == "laplace" | "`e(laplace)'" != ""))
 			capture lrtest metapreg_modest metapreg_Null, force
 			if _rc == 0 & `mcsameq' {
 				local lrp :di %10.`dp'f chi2tail(r(df), r(chi2))
@@ -5548,7 +5881,7 @@ program define mcpreg, rclass
 		estimates store metapreg_Null
 		if "`inference'" == "frequentist" {
 			//same approximation as the full model (n_quad), else no LR test
-			local mcsameq = ("`e(n_quad)'" == "`fullnq'") | ("`mcintopt'" != "" & "`e(intmethod)'" == "laplace")
+			local mcsameq = ("`e(n_quad)'" == "`fullnq'") | ("`fullint'" != "" & "`e(intmethod)'" == "`fullint'") | ("`mcintopt'" != "" & ("`e(intmethod)'" == "laplace" | "`e(laplace)'" != ""))
 			capture lrtest metapreg_modest metapreg_Null, force
 			
 			if _rc == 0 & `mcsameq' {
@@ -5748,12 +6081,9 @@ program define fitmodel_frequentist, rclass
 	}
 	//Specify the engine
 	if "`link'" == "logit" {	
-		if _caller() >= 16 {
-			local fitcommand "melogit"
-		}
-		else {
-			local fitcommand "meqrlogit"
-		}
+		//melogit in every version (15.12.2026; before: meqrlogit in Stata 14-15, which could not fit bcg with
+		//cov(independent), so a fixed-effects model was reported, and whose AIC differed from Stata 16+)
+		local fitcommand "melogit"
 	}
 	else if "`link'" == "log" {
 		local fitcommand "mepoisson"
@@ -5899,24 +6229,57 @@ program define fitmodel_frequentist, rclass
 		}
 		*/
 		
-		//Got to meqrlogit if melogit fails
+		//melogit fails (often r(1400), initial values not feasible: large binomial denominators): other starting values or
+		//more integration points, still with the adaptive quadrature (exact log likelihood); then the Laplace approximation.
+		//meqrlogit (unofficial since Stata 16) is the last resort, with Laplace: its quadrature gives a wrong log
+		//likelihood with large studies (arbyn2009: AIC 325.6 with 7 points; Laplace 321.3; exact and melogit 321.2).
+		//Only converged fits are accepted: melogit, intmethod(laplace) can stop without converging and without an error.
+		local lapdone
 		if  ("`fitcommand'" == "melogit") & (`success' != 0)  {
-			local fitcommand = "meqrlogit"
-			local iterate = `"iterate(30)"'
-			
-			local ++try
-			#delim ;
-			capture `echo' `fitcommand' (`events' `regexpression' if `touse', noconstant)|| 
-			  (`sid': `slope' `intercept', `cov' noconstant) `nested' ,
-			  binomial(`total') `ipoints' `modelopts' l(`level') `iterate';
-			#delimit cr 
-			
-			local success = _rc
-			if `success' == 1 exit 1  //Break: stop, do not treat as a failed fit
-			local converged = e(converged)
+			local lapdone "done"
+			local lapopts = ustrregexra(`"`modelopts'"', "\b(intpoi|intme|startv|startg)[a-z]*(\([^)]*\))?", "")
+			local lapopts = ustrregexra(`"`lapopts'"', "\blapl[a-z]*\b", "")
+			local melalt1 `"startvalues(zero) `ipoints' `modelopts'"'
+			local melalt2 `"intpoints(15) `lapopts'"'
+			local melalt3 `"startvalues(zero) intpoints(15) `lapopts'"'
+			local melalt4 `"intmethod(laplace) startgrid `lapopts'"'
+			forvalues alt = 1/4 {
+				if `success' == 0 continue, break
+				local ++try
+				#delim ;
+				capture `echo' melogit (`events' `regexpression' if `touse', noconstant)|| 
+				  (`sid': `slope' `intercept', `cov' noconstant) `nested' ,
+				  binomial(`total') `melalt`alt'' l(`level') `iterate';
+				#delimit cr 
+				
+				local success = _rc
+				if `success' == 1 exit 1  //Break: stop, do not treat as a failed fit
+				if `success' == 0 {
+					local converged = e(converged)
+					if `converged' != 1 local success 430
+				}
+			}
+			if `success' != 0 {
+				local fitcommand = "meqrlogit"
+				local converged 0
+				foreach mqopts in "" "matlog refineopts(iterate(50))" {
+					if `success' == 0 & `converged' == 1 continue, break
+					local ++try
+					#delim ;
+					capture `echo' meqrlogit (`events' `regexpression' if `touse', noconstant)|| 
+					  (`sid': `slope' `intercept', `cov' noconstant) `nested' ,
+					  binomial(`total') laplace `mqopts' l(`level') iterate(30);
+					#delimit cr 
+					
+					local success = _rc
+					if `success' == 1 exit 1  //Break: stop, do not treat as a failed fit
+					local converged = cond(`success' == 0, e(converged), 0)
+				}
+			}
 		}
 		
-		if (`success' != 0) & ("`fitcommand'" == "meqrlogit") & (strpos(`"`modelopts'"', "from") == 0) {
+		//meqrlogit as the first engine (not used since 15.12.2026): other starting values
+		if (`success' != 0) & ("`fitcommand'" == "meqrlogit") & ("`lapdone'" == "") & (strpos(`"`modelopts'"', "from") == 0) {
 			//First fit laplace to get better starting values
 			noi di _n"*********************************** ************* ***************************************" 
 			noi di as txt _n "Just a moment - Obtaining better initial values "
@@ -5989,7 +6352,7 @@ program define fitmodel_frequentist, rclass
 		}*/
 		
 		*Try matlog + refineopts if still difficult
-		if (strpos(`"`modelopts'"', "matlog") == 0) & ("`fitcommand'" == "meqrlogit") & ((`converged' == 0) | (`success' != 0)) {
+		if (strpos(`"`modelopts'"', "matlog") == 0) & ("`fitcommand'" == "meqrlogit") & ("`lapdone'" == "") & ((`converged' == 0) | (`success' != 0)) {
 			if strpos(`"`modelopts'"', "refineopts") == 0 {
 				local refineopts = "refineopts(iterate(50))"
 			}
@@ -6007,7 +6370,7 @@ program define fitmodel_frequentist, rclass
 		}
 		
 		*Try laplace if not for other commands
-		if (`success' != 0) & ("`fitcommand'" != "meqrlogit") & (strpos(`"`modelopts'"', "laplac") == 0) {
+		if (`success' != 0) & ("`fitcommand'" != "meqrlogit") & ("`lapdone'" == "") & (strpos(`"`modelopts'"', "laplac") == 0) {
 			#delim ;
 			capture `echo'  `fitcommand' (`events' `regexpression' if `touse', noconstant )|| 
 				(`sid': `slope'  `intercept', `cov' noconstant) `nested' ,
@@ -7593,7 +7956,7 @@ program define prep4show
 			*local nlevels = r(max)
 			
 			qui levelsof `groupvar', local(codelevels)
-			local nlevels = r(r)
+			local nlevels : word count `r(levels)'
 			
 			*foreach l of local codelevels {
 			forvalues l = 1/`nlevels' {
@@ -8021,15 +8384,15 @@ program define disptab
 		gen `id' = `1'
 		gen `use' = `2'
 		gen `label' = `3'
-		gen `es' = `4'
-		gen `lci' = `5'
-		gen `uci' = `6'
+		gen double `es' = `4'
+		gen double `lci' = `5'
+		gen double `uci' = `6'
 		gen `grptotal' = `7'
 		
 		if "`smooth'" !="" {
-			gen `modeles' = `8'
-			gen `modellci' = `9'
-			gen `modeluci' = `10'
+			gen double `modeles' = `8'
+			gen double `modellci' = `9'
+			gen double `modeluci' = `10'
 		}
 	}
 	
@@ -8494,8 +8857,9 @@ end
 							cap assert ``i'' == round(``i'') if !missing(``i'')
 							if _rc == 0 {
 								qui levelsof ``i'', local(fvlev)
-								if r(r) <= 5 {
-									di as txt "NOTE: ``i'' has `r(r)' integer values and no value label: treated as continuous; use i.``i'' if it is categorical"
+								local fvnlev : word count `fvlev'
+								if `fvnlev' <= 5 {
+									di as txt "NOTE: ``i'' has `fvnlev' integer values and no value label: treated as continuous; use i.``i'' if it is categorical"
 								}
 							}
 							global metapreg_fvnoted "$metapreg_fvnoted ``i''"
@@ -8535,7 +8899,7 @@ end
 				//Find the base level
 			
 				qui levelsof ``i'', local(codelevels)
-				local nlevels = r(r)
+				local nlevels : word count `r(levels)'
 				
 				local found = 0
 				
@@ -8786,7 +9150,7 @@ end
 		if  "`cov'" == "freeint" | "`mu'" == "muoff" {
 			foreach c of local catvars {
 				qui levelsof `c', local(codelevels)
-				local nlevels = r(r)
+				local nlevels : word count `r(levels)'
 				
 				foreach l of local 	codelevels {
 					local lab:label `c' `l'
@@ -8863,7 +9227,7 @@ end
 			if "`catvars'" != "" {
 				foreach c of local catvars {				
 					qui levelsof `c', local(codelevels)
-					local nlevels = r(r)
+					local nlevels : word count `r(levels)'
 					foreach l of local 	codelevels {
 						if "`interaction'" != "" & "`varx'" != "`c'" {								
 							local xterm = " + {`event':`l'.`c'#`varxgrp2'.`varx'}"
@@ -10814,7 +11178,7 @@ program define postsim_frequentist, rclass
 			}
 			else {
 				//Truncate the values to zero
-				if "`predcmd'" == "melogit_p" {
+				if inlist("`predcmd'", "melogit_p", "meglm_p") {
 					replace `simvarint' = 0 if `simvarint' < 0
 				}
 			}
@@ -11136,7 +11500,7 @@ syntax  [if] [in], rid(varname) insample(varname)
 			foreach c of local catvars {
 				if strpos("`eqnames'", "`c'") ==0{
 					qui levelsof `c', local(codelevels)
-					local nlevels = r(r)
+					local nlevels : word count `r(levels)'
 					
 					foreach l of local codelevels {
 						local lab:label `c' `l'
@@ -11151,7 +11515,7 @@ syntax  [if] [in], rid(varname) insample(varname)
 		//Add by
 		if ("`by'" != "" & "`stratify'"  == "")  {
 			qui levelsof `by', local(codelevels)
-			local nlevels = r(r)
+			local nlevels : word count `r(levels)'
 				
 			foreach l of local codelevels {
 				local lab:label `by' `l'
@@ -11393,7 +11757,7 @@ program define postsim_summary_r, rclass
 			decode `vari' if `insample' == 1, gen(`hold')
 			
 			levelsof `vari' if `insample' == 1, local(groupcodes)
-			local ngroups = r(r)
+			local ngroups : word count `r(levels)'
 	
 			local baselab:label `vari' `baselevel'
 			
@@ -11462,9 +11826,9 @@ program define postsim_summary_r, rclass
 			
 			mat `poprrouti`baselevel'' = (1, 0, 1, 1, 1, .)
 			mat `poprdouti`baselevel'' = (0, 0, 0, 0, 0, .)
-			mat `poplrrouti`baselevel'' = (1, 0, 1, 1, 1, .)
+			mat `poplrrouti`baselevel'' = (0, 0, 0, 0, 0, .)
 			mat `poporouti`baselevel'' = (1, 0, 1, 1, 1, .)
-			mat `poplorouti`baselevel'' = (1, 0, 1, 1, 1, .)
+			mat `poplorouti`baselevel'' = (0, 0, 0, 0, 0, .)
 			
 			local baselab = ustrregexra("`baselab'", " ", "_")
 			mat rownames `poprrouti`baselevel'' = `vari':`baselab'
@@ -12112,7 +12476,7 @@ program define printmat
 			;
 			#delimit cr			
 		}
-		if "`type'" == "popabs" | "`type'" == "poprr" | "`type'" == "popor" | "`type'" == "poprd" {
+		if inlist("`type'", "popabs", "poprr", "popor", "poprd", "poplrr", "poplor") {
 			local patho 0
 			if "`type'" == "popabs" {
 				local parm "Proportion"
@@ -12125,6 +12489,12 @@ program define printmat
 			}
 			else if "`type'" == "popor" {
 				local parm "Odds Ratio"
+			}
+			else if "`type'" == "poplrr" {
+				local parm "Log Proportion Ratio"
+			}
+			else if "`type'" == "poplor" {
+				local parm "Log Odds Ratio"
 			}
 		
 			di as res _n "****************************************************************************************"
@@ -12172,12 +12542,15 @@ program define printmat
 				mpnote "Pred_*: distribution of the true `=lower("`parm'")' in a new study - median, middle 50% (Pred_25 - Pred_75) and limits at the same level as the summary (Pred_lower - Pred_upper)"
 			}
 		}
-		if ("`type'" == "exactor")  {
+		if inlist("`type'", "exactor", "exactlor") {
 			local typeinf "Exact"
 			
 			di as res _n "****************************************************************************************"
 			if ("`type'" == "exactor") {
-				di as res "{pmore2} `typeinf' summary: Odds Ratio {p_end}"
+				di as res "{pmore2} `typeinf' summary: Odds Ratio, $metapreg_exactnote {p_end}"
+			}
+			else {
+				di as res "{pmore2} `typeinf' summary: Log Odds Ratio, $metapreg_exactnote {p_end}"
 			}
 			di as res    "****************************************************************************************" 
 			tempname mat2print
@@ -12204,7 +12577,7 @@ program define printmat
 			;
 			#delimit cr
 		}
-		if ("`type'" == "raw") | ("`type'" == "abs") | ("`type'" == "exactabs") | ("`type'" == "rr")| ("`type'" == "or") |("`type'" == "rd")   {
+		if ("`type'" == "raw") | ("`type'" == "abs") | ("`type'" == "exactabs") | ("`type'" == "rr")| ("`type'" == "or") |("`type'" == "rd") | inlist("`type'", "lrr", "lor") {
 			if strpos("`model'", "random") != 0 {
 				local typeinf "Conditional"
 			}
@@ -12248,6 +12621,12 @@ program define printmat
 				if "$metapreg_cmpnote" != "" local cmph " ($metapreg_cmpnote)"
 				di as res "{pmore2} `typeinf' summary: Odds Ratio`multiplier'`cmph'  {p_end}"
 			}
+			if inlist("`type'", "lrr", "lor") {
+				local cmph
+				if "$metapreg_cmpnote" != "" local cmph " ($metapreg_cmpnote)"
+				local parm = cond("`type'" == "lrr", "Log Proportion Ratio", "Log Odds Ratio")
+				di as res "{pmore2} `typeinf' summary: `parm'`cmph'  {p_end}"
+			}
 			di as res    "****************************************************************************************" 
 			tempname mat2print
 			if "`model'" == "hexact" {
@@ -12255,6 +12634,17 @@ program define printmat
 			}
 			
 			mat `mat2print' = `matrixout'
+			//log ratios, Bayesian: median and equal-tailed limits (3 columns)
+			if colsof(`mat2print') == 3 {
+				#delimit ;
+				noi matlist `mat2print', rowtitle(Parameter) 
+							cspec(& %`rownamesmaxlen's |  %`nlensstat'.`=`dp''f &  %9.`=`dp''f &  %9.`=`dp''f o2&) 
+							rspec(`rspec') underscore  nodotz
+				;
+				#delimit cr
+				mpnote "Median and equal-tailed limits of the posterior distribution of the log ratio"
+			}
+			else {
 			local nrows = rowsof(`mat2print')
 			forvalues r = 1(1)`nrows' {
 				mat `mat2print'[`r', 1] = `mat2print'[`r', 1]*10^`power'
@@ -12275,6 +12665,7 @@ program define printmat
 						rspec(`rspec') underscore  nodotz
 			;
 			#delimit cr
+			}
 			
 			/*if "`inference'" == "bayesian" {
 				#delimit ;
@@ -12386,13 +12777,13 @@ program define printmat
 		}
 		
 		//08.12.2026: say what the conditional and the population-averaged rows estimate (help: sumtable())
-		if "`typeinf'" == "Conditional" & inlist("`type'", "raw", "abs", "exactabs", "rr", "rd", "or") {
+		if "`typeinf'" == "Conditional" & inlist("`type'", "raw", "abs", "exactabs", "rr", "rd", "or", "lrr", "lor") {
 			mpnote "Conditional = a typical study: random effect(s) set to 0, covariates not in the row at their means"
 		}
 		else if ("`continuous'" != "") {
 			mpnote "For continuous variable margins are computed at their respective mean"
 		}
-		if inlist("`type'", "popabs", "poprr", "poprd", "popor") {
+		if inlist("`type'", "popabs", "poprr", "poprd", "popor", "poplrr", "poplor") {
 			mpnote "Summary of the included studies = average over the studies, each with its own random effect; covariates not in the row as observed"
 		}
 		if 	"`inference'" == "frequentist" {	
@@ -12402,19 +12793,19 @@ program define printmat
 			if ("`type'" == "rr") {
 				mpnote "H0: Est = 1 vs. H1: Est != 1"
 			}
-			if ("`type'" == "raw") {
+			if inlist("`type'", "raw", "lrr", "lor") {
 				mpnote "H0: Est = 0 vs. H1: Est != 0"
 			}
 		}
 		
-		if ("`type'" == "popabs") | ("`type'" == "poprr") | ("`type'" == "poprd") | ("`type'" == "popor")  {
+		if ("`type'" == "popabs") | ("`type'" == "poprr") | ("`type'" == "poprd") | ("`type'" == "popor") | inlist("`type'", "poplrr", "poplor") {
 			mpnote "`level'% centiles obtained from `nsims' simulations of the posterior distribution"
 		}
 		//only when there are rows other than Overall (covariate levels/values)
 		local cmpov "Overall"
 		local cmprows : rownames `matrixout'
 		local cmprows : list cmprows - cmpov
-		if "$metapreg_cmpnote" != "" & "`cmprows'" != "" & inlist("`type'", "rr", "rd", "or", "poprr", "poprd", "popor") {
+		if "$metapreg_cmpnote" != "" & "`cmprows'" != "" & (inlist("`type'", "rr", "rd", "or", "lrr", "lor") | inlist("`type'", "poprr", "poprd", "popor", "poplrr", "poplor")) {
 			mpnote "every row is $metapreg_cmpnote at that covariate level or value, not the level against its base"
 		}
 		mpnotes_flush
@@ -12463,7 +12854,7 @@ syntax, event(varname) [confounders(varlist) varx(varname) scimethod(string) ///
 		local EstORexpression //OR
 		
 		qui levelsof `c', local(codelevels)
-		local nlevels = r(r)
+		local nlevels : word count `r(levels)'
 		
 		local test_`c'
 		
@@ -12779,7 +13170,7 @@ end
 			*local nc = r(max)
 			
 			qui levelsof `comparator'
-			local nc = r(r)
+			local nc : word count `r(levels)'
 			
 			if (`nc' > 1) {	
 		
@@ -12996,7 +13387,7 @@ syntax, estimates(string) [marginlist(string) scimethod(string) varx(varname) by
 			*local nlevels = r(max)
 			
 			qui levelsof `c', local(codelevels)
-			local nlevels = r(r)
+			local nlevels : word count `r(levels)'
 					
 			local test_`c'
 			
@@ -13044,7 +13435,7 @@ syntax, estimates(string) [marginlist(string) scimethod(string) varx(varname) by
 		foreach c of local confounders {
 			
 			qui levelsof `c'
-			local nlevels = r(r)
+			local nlevels : word count `r(levels)'
 			
 			if (`nlevels' > 2 & "`varx'" == "") | (`nlevels' > 1 & "`varx'" != "" ){
 				qui testnl (`test_`c'')
@@ -13079,7 +13470,7 @@ syntax, estimates(string) [marginlist(string) scimethod(string) varx(varname) by
 
 		foreach c of local confounders {			
 			qui levelsof `c'
-			local nlevels = r(r)
+			local nlevels : word count `r(levels)'
 			
 			if (`nlevels' > 2 & "`varx'" == "") | (`nlevels' > 1 & "`varx'" != "" ){
 				qui testnl (`test_`c'')
@@ -13115,7 +13506,7 @@ syntax, estimates(string) [marginlist(string) scimethod(string) varx(varname) by
 			*local nlevels = r(max)
 			
 			qui levelsof `c'
-			local nlevels = r(r)
+			local nlevels : word count `r(levels)'
 			
 			if (`nlevels' > 2 & "`varx'" == "") | (`nlevels' > 1 & "`varx'" != "" ){
 				testnl (`test_`c'')
@@ -13227,7 +13618,7 @@ end
 
 		syntax, estimates(string) studyid(varname) [event(varname) total(varname) catreg(varlist) typevarx(string) varx(varname) comparator(varname) scimethod(string) ///
 			level(integer 95) DP(integer 2) mpair mcbnetwork pcbnetwork abnetwork general comparative aliasdesign(string) stratify power(integer 0) by(varname) ///
-			regexpression(string) baselevel(integer 1)  interaction link(string) model(string) inference(string) total(varname) cov(string)]
+			regexpression(string) baselevel(integer 1)  interaction link(string) model(string) inference(string) cov(string)]
 		
 		//Expression for logodds prediction		
 		if "`link'" == "cloglog" {
@@ -13350,7 +13741,7 @@ end
 		//for mcbnetwork
 		if ("`by'" != "`comparator'") & ("`comparator'" != ""){			
 			qui levelsof `comparator'
-			local nc = r(r)
+			local nc : word count `r(levels)'
 			
 			if (`nc' > 1) {	
 		 
@@ -13657,13 +14048,25 @@ end
 			
 			gen `insample' = e(sample)
 			
+			//Comparative: condition on the study (exact conditional logistic regression: one common OR, each study its own
+			//baseline risk), unless model(hexact, pooled). Mata function metapreg_exactor (lmetapreg.do): the results of
+			//exlogistic, whose counter overflows with many patients and events (42 trials of Nissen and Wolski 2007, r(459))
+			tempvar exuse
+			local exstudy
+			if "`comparative'" != "" & "$metapreg_hexpool" == "" {
+				tempvar exstudy
+				egen long `exstudy' = group(`studyid')
+			}
+			
 			//Summarize OR
 			local nrows = rowsof(`ORoutmatrix') //length of the vector
 			local rnames :rownames `ORoutmatrix'
 			local eqnames :roweq  `ORoutmatrix'
 			local newnrows 0
 			
-			if "`comparative'`mcbnetwork'" == "" {
+			if "`comparative'`mcbnetwork'`mpair'" == "" {
+				//0/1 indicator of the level against the base level (there is no varx in this design)
+				tempvar exind
 				local catvars : list uniq eqnames	
 				foreach vari of local catvars {
 					
@@ -13677,11 +14080,10 @@ end
 					tempvar meanphat`baselevel' meanrrhat`baselevel' meanorhat`baselevel' meanlorhat`baselevel' gid`baselevel' sumphat`baselevel' subsetid`baselevel'
 					tempname exactrrouti`baselevel' exactorouti`baselevel' exactlorouti`baselevel'
 										
-					cap gen `varx' = 0 if `vari' == `baselevel' & `insample' == 1
 										
 	
 					mat `exactorouti`baselevel'' = (1, 0, 1, 1)
-					mat `exactlorouti`baselevel'' = (1, 0, 1, 1)
+					mat `exactlorouti`baselevel'' = (0, 0, 0, 0)
 					
 					local baselab = ustrregexra("`baselab'", " ", "_")
 
@@ -13699,31 +14101,19 @@ end
 							*count if `vari' == `g' & `insample' == 1
 							*local ngroup`g' = r(N)	
 							
-							replace `varx' = 1 if `vari' == `g' & `insample' == 1
+							cap drop `exind'
+							gen byte `exind' = (`vari' == `g') if (`vari' == `g' | `vari' == `baselevel') & `insample' == 1
 							
-							cap  exlogistic `event' `varx' if (`vari' == `g' | `vari' == `baselevel') & `insample' == 1, binomial(`total') level(`level') `progress'
-							
-							if _rc == 0 {
-								mat `lorci' = e(ci)	
-
-								estat se, coef
-								mat `coeflor' = r(estimates)
-								
-								estat se
-								mat `coefor' = r(estimates)
-								
-								local lorlci = `lorci'[1, 1]
-								if `lorlci' == . {
-									local orlci = 0
-								}
-								else {
-									local orlci = exp(`lorlci')
-								}																			
-								
-								mat `exactorouti`g'' = (`coefor'[1, 1], `coefor'[2, 1], `orlci', exp(`lorci'[2, 1]))
-								mat `exactlorouti`g'' = (`coeflor'[1, 1], `coeflor'[2, 1],  `lorlci', `lorci'[2, 1])
+							cap drop `exuse'
+							gen byte `exuse' = (`exind' < .)
+							if "$metapreg_hexlog" != "" {
+								cap mp_exlogistic, event(`event') total(`total') x(`exind') touse(`exuse') level(`level') ///
+									or(`exactorouti`g'') lor(`exactlorouti`g'')
 							}
 							else {
+								cap mata: metapreg_exactor("`event'", "`total'", "`exind'", "", "`exuse'", `level', "`exactorouti`g''", "`exactlorouti`g''")
+							}
+							if _rc {
 								mat `exactorouti`g'' = J(1, 4, .)
 								mat `exactlorouti`g'' = J(1, 4, .)
 							}
@@ -13780,29 +14170,16 @@ end
 						gen `subset' = 1  if `insample' == 1
 					}
 
-					cap exlogistic `event' `varx' if `subset' == 1, binomial(`total') level(`level') `progress'
-					
-					if _rc == 0 {	
-						mat `lorci' = e(ci)
-
-						local lorlci = `lorci'[1, 1]
-						if `lorlci' == . {
-							local orlci = 0
-						}
-						else {
-							local orlci = exp(`lorlci')
-						}					
-
-						estat se, coef
-						mat `coeflor' = r(estimates)
-						
-						estat se
-						mat `coefor' = r(estimates)
-						
-						mat `exactorouti' = (`coefor'[1, 1], `coefor'[2, 1], `orlci', exp(`lorci'[2, 1]))
-						mat `exactlorouti' = (`coeflor'[1, 1], `coeflor'[2, 1],  `lorlci', `lorci'[2, 1])
+					cap drop `exuse'
+					gen byte `exuse' = (`subset' == 1)
+					if "$metapreg_hexlog" != "" {
+						cap mp_exlogistic, event(`event') total(`total') x(`varx') group(`exstudy') touse(`exuse') level(`level') ///
+							or(`exactorouti') lor(`exactlorouti')
 					}
 					else {
+						cap mata: metapreg_exactor("`event'", "`total'", "`varx'", "`exstudy'", "`exuse'", `level', "`exactorouti'", "`exactlorouti'")
+					}
+					if _rc {
 						mat `exactorouti' = J(1, 4, .)
 						mat `exactlorouti' = J(1, 4, .)						
 					}
@@ -14562,7 +14939,7 @@ end
 		/*Passed through*/
 		logscale
 		AStext(integer 50)
-		ARRowopt(string) 		
+		ARRowopts(string) 		
 		CIOpts(string) 
 		DIAMopts(string) 
 		DOUble 
@@ -14602,18 +14979,18 @@ end
 	tokenize "`varlist'", parse(" ")
 	
 	qui {
-		gen `es'		=`1'*(10^`power')
-		gen `lci'   	=`2'*(10^`power')
-		gen `uci'   	=`3'*(10^`power')
+		gen double `es'		=`1'*(10^`power')
+		gen double `lci'   	=`2'*(10^`power')
+		gen double `uci'   	=`3'*(10^`power')
 		gen byte `use'	=`4'
 		gen str `label'	=`5'
 		gen `df' 		= `6'
 		gen `id' 		= `7'
 		
 		if "`smooth'" !="" {
-			gen `modeles' 	= `8'*(10^`power')
-			gen `modellci' 	= `9'*(10^`power')
-			gen `modeluci' 	= `10'*(10^`power')
+			gen double `modeles' 	= `8'*(10^`power')
+			gen double `modellci' 	= `9'*(10^`power')
+			gen double `modeluci' 	= `10'*(10^`power')
 		}
 		
 		//Toggle for comparative
@@ -14679,6 +15056,17 @@ end
 			drop `rid' `newid'
 		}
 	
+		//Values above 1e37 cannot be estimated: "." in the text columns, drawn up to the edge of the axis with an arrow
+		//(they do not stretch the axis)
+		foreach mplimv in `es' `lci' `uci' {
+			replace `mplimv' = . if `mplimv' > 1e37 & `mplimv' < .
+		}
+		if "`smooth'" != "" {
+			foreach mplimv in `modeles' `modellci' `modeluci' {
+				replace `mplimv' = . if `mplimv' > 1e37 & `mplimv' < .
+			}
+		}
+		
 		tempvar estText index predText predLabel wtText modelestText
 		
 		gen str `estText' = string(`es', "%10.`=`dp''f") + " (" + string(`lci', "%10.`=`dp''f") + ", " + string(`uci', "%10.`=`dp''f") + ")"  if (`use' == 1 | `use' == 2 | `use' == 4 | `use' == 5)
@@ -14746,6 +15134,14 @@ end
 		
 		qui summ `uci', detail
 		local DXmax = r(max)
+		
+		//smooth: the axis covers the model-based CIs too (min/max ignore missing values)
+		if "`smooth'" != "" {
+			qui summ `modellci'
+			local DXmin = min(`DXmin', r(min))
+			qui summ `modeluci'
+			local DXmax = max(`DXmax', r(max))
+		}
 		
 		if "`DXmax'" == "." & "`DXmin'" != "" {
 			if `DXmin' < 0 {
@@ -14907,6 +15303,10 @@ end
 		}
 				
 		local maxline = 1
+		
+		//two-row headings: hdst_<side><i> = 1 first, 2 second column of a pair (same variable, two arms), 0 otherwise;
+		//hdnl_<side><i> = number of title lines of the column
+		local hdpairs = 0
 
 		if "`lcols'" != "" {
 			tokenize "`lcols'"
@@ -14920,6 +15320,20 @@ end
 				}
 				local lcolsN = `lcolsN' + 1
 				tempvar left`lcolsN' leftLB`lcolsN' leftWD`lcolsN'
+				
+				local hdst_left`lcolsN' = 0
+				local hdthis : char `1'[metapreg_hdvar]
+				local hdnext
+				if "`2'" != "" local hdnext : char `2'[metapreg_hdvar]
+				if "`hdthis'" != "" {
+					local hdprev = 0
+					if `lcolsN' > 1 local hdprev = `hdst_left`=`lcolsN' - 1''
+					if `hdprev' == 1 local hdst_left`lcolsN' = 2
+					else if "`hdnext'" == "`hdthis'" {
+						local hdst_left`lcolsN' = 1
+						local ++hdpairs
+					}
+				}
 				cap confirm string var `1'
 				if _rc == 0{
 					gen str `leftLB`lcolsN'' = `1'
@@ -14936,6 +15350,12 @@ end
 				local colName: variable label `1'
 				if "`colName'"==""{
 					local colName = "`1'"
+				}
+				//pair: the arm is the column title (at most 3 lines, the variable goes above it)
+				local hdmax = 4
+				if `hdst_left`lcolsN'' > 0 {
+					local colName : char `1'[metapreg_hdarm]
+					local hdmax = 3
 				}
 
 				// WORK OUT IF TITLE IS BIGGER THAN THE VARIABLE
@@ -14954,12 +15374,40 @@ end
 				local line = 1
 				local end = 0
 				gettoken now remain : colName
+				
+				//study column: lines filled up to the width of the study names (at least 20 characters; without other
+				//left columns also the width of the summary labels), at most 4 lines
+				if `lcolsN' == 1 {
+					tempvar hdlen
+					gen `hdlen' = length(`leftLB1')
+					if "`2'" == "" qui summ `hdlen' if inlist(`use', 1, 2, 4, 5)
+					else qui summ `hdlen' if `use' == 1
+					local hdroom = max(20, r(max))
+					drop `hdlen'
+					local hdtext "`now'"
+					gettoken now remain : remain
+					while "`now'" != "" {
+						if length("`hdtext' `now'") > `hdroom' & `line' < 4 {
+							replace `leftLB1' = `leftLB1' + " " + "`hdtext'" in `line'
+							local ++line
+							local hdtext "`now'"
+						}
+						else local hdtext "`hdtext' `now'"
+						gettoken now remain : remain
+					}
+					replace `leftLB1' = `leftLB1' + " " + "`hdtext'" in `line'
+					local end = 1
+				}
 
 				while `end' == 0 {
 					replace `leftLB`lcolsN'' =  `leftLB`lcolsN'' + " " + "`now'" in `line' 
 					
 					gettoken now remain : remain
-					if ("`now'" == "") | (`line' == 4) {
+					//last line: the rest of the title, no words are lost
+					if `line' == `hdmax' & "`now'" != "" {
+						replace `leftLB`lcolsN'' = `leftLB`lcolsN'' + " " + "`now' `remain'" in `line'
+					}
+					if ("`now'" == "") | (`line' == `hdmax') {
 						local end = 1
 					}
 					if length("`remain'") > `titleln'/`spread' {
@@ -14968,6 +15416,7 @@ end
 						}
 					}
 				}
+				local hdnl_left`lcolsN' = `line'
 				if `line' > `maxline' {
 					local maxline = `line'
 				}
@@ -15020,6 +15469,20 @@ end
 				}
 				local rcolsN = `rcolsN' + 1
 				tempvar right`rcolsN' rightLB`rcolsN' rightWD`rcolsN'
+				
+				local hdst_right`rcolsN' = 0
+				local hdthis : char `1'[metapreg_hdvar]
+				local hdnext
+				if "`2'" != "" local hdnext : char `2'[metapreg_hdvar]
+				if "`hdthis'" != "" {
+					local hdprev = 0
+					if `rcolsN' > 1 local hdprev = `hdst_right`=`rcolsN' - 1''
+					if `hdprev' == 1 local hdst_right`rcolsN' = 2
+					else if "`hdnext'" == "`hdthis'" {
+						local hdst_right`rcolsN' = 1
+						local ++hdpairs
+					}
+				}
 				cap confirm string var `1'
 				if _rc == 0{
 					gen str `rightLB`rcolsN'' = `1'
@@ -15033,6 +15496,12 @@ end
 				local colName: variable label `1'
 				if "`colName'"==""{
 					local colName = "`1'"
+				}
+				//pair: the arm is the column title (at most 3 lines, the variable goes above it)
+				local hdmax = 4
+				if `hdst_right`rcolsN'' > 0 {
+					local colName : char `1'[metapreg_hdarm]
+					local hdmax = 3
 				}
 
 				// WORK OUT IF TITLE IS BIGGER THAN THE VARIABLE
@@ -15057,8 +15526,12 @@ end
 				while `end' == 0 {
 					replace `rightLB`rcolsN'' = `rightLB`rcolsN'' + " " + "`now'" in `line'
 					gettoken now remain : remain
+					//last line: the rest of the title, no words are lost
+					if `line' == `hdmax' & "`now'" != "" {
+						replace `rightLB`rcolsN'' = `rightLB`rcolsN'' + " " + "`now' `remain'" in `line'
+					}
 
-					if ("`now'" == "") | (`line' == 4) {
+					if ("`now'" == "") | (`line' == `hdmax') {
 						local end = 1
 					}
 					if  length("`remain'") > `titleln'/`spread' {
@@ -15067,10 +15540,33 @@ end
 						}
 					}
 				}
+				local hdnl_right`rcolsN' = `line'
 				if `line' > `maxline'{
 					local maxline = `line'
 				}
 				mac shift
+			}
+		}
+
+		//with two-row headings all titles stand on the last title row; the variable goes on the row above its arms
+		if `hdpairs' > 0 {
+			foreach s in left right {
+				local hdn = cond("`s'" == "left", `lcolsN', `rcolsN')
+				forvalues i = 1/`hdn' {
+					if `hdst_`s'`i'' > 0 local maxline = max(`maxline', `hdnl_`s'`i'' + 1)
+				}
+			}
+			foreach s in left right {
+				local hdn = cond("`s'" == "left", `lcolsN', `rcolsN')
+				forvalues i = 1/`hdn' {
+					local hdshift = `maxline' - `hdnl_`s'`i''
+					if `hdshift' > 0 {
+						forvalues l = `maxline'(-1)1 {
+							if `l' > `hdshift' replace ``s'LB`i'' = ``s'LB`i''[`=`l' - `hdshift''] in `l'
+							else replace ``s'LB`i'' = "" in `l'
+						}
+					}
+				}
 			}
 		}
 
@@ -15141,6 +15637,41 @@ end
 			getlen `leftLB`i'' `leftWD`i''
 			qui summ `leftWD`i'' if `use' != 5 	// DON'T INCLUDE OVERALL STATS AT THIS POINT
 			local maxL = r(max)
+			local hdwd_left`i' = `maxL'
+		}
+		forvalues i = 1/`rcolsN'{
+			getlen `rightLB`i'' `rightWD`i''
+			qui summ `rightWD`i'' if  `use' != 5
+			local hdwd_right`i' = r(max)
+		}
+		//two-row headings: space after each arm column; a heading wider than its two columns widens them. The variable
+		//label is the heading when it fits over the two columns, otherwise the variable name
+		local hdgap : _length "00"
+		if `hdpairs' > 0 {
+			foreach s in left right {
+				local hdn = cond("`s'" == "left", `lcolsN', `rcolsN')
+				forvalues i = 1/`hdn' {
+					if `hdst_`s'`i'' != 1 continue
+					local j = `i' + 1
+					local hdwd_`s'`i' = `hdwd_`s'`i'' + `hdgap'
+					local hdwd_`s'`j' = `hdwd_`s'`j'' + `hdgap'
+					local hdspan = `hdwd_`s'`i'' + `hdwd_`s'`j'' - `hdgap'
+					local hdcol : word `i' of ``=substr("`s'", 1, 1)'cols'
+					local hdtop_`s'`i' : char `hdcol'[metapreg_hdlab]
+					local hdtopw : _length "`hdtop_`s'`i''"
+					if `hdtopw' > `hdspan' {
+						local hdtop_`s'`i' : char `hdcol'[metapreg_hdname]
+						local hdtopw : _length "`hdtop_`s'`i''"
+					}
+					if `hdtopw' > `hdspan' {
+						local hdwd_`s'`i' = `hdwd_`s'`i'' + (`hdtopw' - `hdspan')/2
+						local hdwd_`s'`j' = `hdwd_`s'`j'' + (`hdtopw' - `hdspan')/2
+					}
+				}
+			}
+		}
+		forvalues i = 1/`lcolsN'{
+			local maxL = `hdwd_left`i''
 			local leftWDtotNoTi = `leftWDtotNoTi' + `maxL'
 			replace `leftWD`i'' = `maxL'
 		}
@@ -15150,11 +15681,8 @@ end
 		local leftWDtot = max(`leftWDtotNoTi', r(max))
 
 		forvalues i = 1/`rcolsN'{
-			getlen `rightLB`i'' `rightWD`i''
-			qui summ `rightWD`i'' if  `use' != 5
-			
-			replace `rightWD`i'' = r(max)
-			local rightWDtot = `rightWDtot' + r(max)
+			replace `rightWD`i'' = `hdwd_right`i''
+			local rightWDtot = `rightWDtot' + `hdwd_right`i''
 		}
 		// CHECK IF NOT WIDE ENOUGH (I.E., OVERALL INFO TOO WIDE)
 		// LOOK FOR EDGE OF DIAMOND summ `lci' if `use' == ...
@@ -15198,6 +15726,21 @@ end
 		*local AXmin = `left1'
 		local AXmax = `DXmax' + `rightWDtot'*`textWD'
 
+		//two-row headings: the variable, centred over its two arm columns
+		local headCommands
+		if `hdpairs' > 0 {
+			foreach s in left right {
+				local hdn = cond("`s'" == "left", `lcolsN', `rcolsN')
+				forvalues i = 1/`hdn' {
+					if `hdst_`s'`i'' != 1 continue
+					local j = `i' + 1
+					local hdy = `maxline' - max(`hdnl_`s'`i'', `hdnl_`s'`j'')
+					local hdx = ``s'`i''[1] + `textWD'*(`hdwd_`s'`i'' + `hdwd_`s'`j'' - `hdgap')/2
+					local headCommands `"`headCommands' (scatteri `hdy' `hdx' "`hdtop_`s'`i''", msymbol(i) mlabcolor(black) mlabpos(0) mlabsize(`texts'))"'
+				}
+			}
+		}
+
 		// DIAMONDS 
 		tempvar DIAMleftX DIAMrightX DIAMbottomX DIAMtopX DIAMleftY1 DIAMrightY1 DIAMleftY2 DIAMrightY2 DIAMbottomY DIAMtopY
 		
@@ -15237,6 +15780,10 @@ end
 
 		replace `DIAMrightY2' = `id' - 0.4*( abs((`uci'-`DXmax' )/(`uci'-`es')) ) if (`uci' > `DXmax' ) & (`use' == 2 | `use' == 5) 
 		replace `DIAMrightY2' = . if (`es' > `DXmax' ) & (`use' == 2 | `use' == 5) 
+		
+		//Upper limit missing (not estimable or too large): cut at the axis at full height (the limit of the formula above)
+		replace `DIAMrightY1' = `id' + 0.4 if (`uci' == .) & (`lci' != .) & (`es' <= `DXmax') & (`use' == 2 | `use' == 5)
+		replace `DIAMrightY2' = `id' - 0.4 if (`uci' == .) & (`lci' != .) & (`es' <= `DXmax') & (`use' == 2 | `use' == 5)
 			
 		
 		replace `DIAMbottomY' = `id' - 0.4*( abs((`uci'-`DXmin' )/(`uci'-`es')) ) if (`es' < `DXmin' ) & (`use' == 2 | `use' == 5) & (abs((`uci'-`DXmin' )/(`uci'-`es')) < 1)
@@ -15323,6 +15870,20 @@ end
 		local iw
 	}
 	
+	//Comparative, abs: CIs, points and arrows in the colour of the arm (as the diamonds and the legend), unless the
+	//user gives a colour. With smooth the observed CIs stay grey and the smooth ones carry the colours.
+	local armci = 0
+	local armpoint = 0
+	local armarrow = 0
+	local userarrow `"`arrowopts'"'
+	if "`compabs'" != "" & "`smooth'" == "" {
+		local armci = strpos(`"`ciopts'"', "lc") == 0
+		local armpoint = strpos(`"`pointopts'"', "mc") == 0
+		local armarrow = strpos(`"`arrowopts'"', "mc") == 0
+		local armciopts `"`ciopts'"'
+		local armarrowopts `"`arrowopts'"'
+	}
+	
 	//Point options
 	if "`smooth'" != "" {
 		local pointsymbol "msymbol(Oh)"
@@ -15351,6 +15912,12 @@ end
 		local pointopts `"`pointopts'"'
 	}
 	
+	if `armpoint' {
+		//the last mcolor() given is the one used
+		local pointopts0 `"`pointopts' mcolor("40 40 85")"'
+		local pointopts1 `"`pointopts' mcolor("163 100 249")"'
+	}
+	
 	//Smooth Point options
 
 	if `"`smoothpointopts'"' == "" {
@@ -15366,11 +15933,6 @@ end
 	
 	// CI options
 	if `"`ciopts'"' == "" {
-		
-		if "`compabs'" != "" {
-				local ciopts0 = `"lcolor("40 40 85")"' 
-				local ciopts1 = `" lcolor("163 100 249")"'
-		}
 		
 		if "`smooth'" != "" {
 			local ciopts = `"`ciopts' lwidth(1.25) lcolor(gs13)"'
@@ -15451,6 +16013,15 @@ end
 		local arrowopts `"`arrowopts' lstyle(none)"'
 	}
 
+	if `armci' {
+		local ciopts0 `"`armciopts' lcolor("40 40 85")"'
+		local ciopts1 `"`armciopts' lcolor("163 100 249")"'
+	}
+	if `armarrow' {
+		local arrowopts0 `"`armarrowopts' mcolor("40 40 85") lstyle(none)"'
+		local arrowopts1 `"`armarrowopts' mcolor("163 100 249") lstyle(none)"'
+	}
+
 	// END GRAPH OPTS
 
 	tempvar tempOv overrallLine ovMin ovMax h0Line
@@ -15478,7 +16049,7 @@ end
 		local sublineCommand ""		
 		
 		qui levelsof `groupvar', local(codelevels)
-		local nlevels = r(r)
+		local nlevels : word count `r(levels)'
 		
 		foreach l of local codelevels {			
 			qui summ `es' if `use' == 2  & `groupvar' == `l' 
@@ -15526,6 +16097,21 @@ end
 		gen `biarrow' = 0
 		gen `noarrow' = 0
 		
+		//CIs entirely outside the axis: start and end of an arrow head at the edge (observed; smooth)
+		local offlen = 0.02*(`DXmax' - `DXmin')
+		tempvar offs offe
+		gen `offs' = `DXmin' + `offlen' if (round(`uci', 0.001) < round(`DXmin' , 0.001)) & (`uci' != .) & (`use' == 1)
+		gen `offe' = `DXmin' if `offs' != .
+		replace `offe' = `DXmax' if (round(`lci', 0.001) > round(`DXmax' , 0.001)) & (`lci' != .) & (`use' == 1)
+		replace `offs' = `DXmax' - `offlen' if (round(`lci', 0.001) > round(`DXmax' , 0.001)) & (`lci' != .) & (`use' == 1)
+		if "`smooth'" != "" {
+			tempvar smoffs smoffe
+			gen `smoffs' = `DXmin' + `offlen' if (round(`modeluci', 0.001) < round(`DXmin' , 0.001)) & (`modeluci' != .) & (`use' == 1)
+			gen `smoffe' = `DXmin' if `smoffs' != .
+			replace `smoffe' = `DXmax' if (round(`modellci', 0.001) > round(`DXmax' , 0.001)) & (`modellci' != .) & (`use' == 1)
+			replace `smoffs' = `DXmax' - `offlen' if (round(`modellci', 0.001) > round(`DXmax' , 0.001)) & (`modellci' != .) & (`use' == 1)
+		}
+		
 		replace `rightarrow' = 1 if ///
 			(round(`uci', 0.001) > round(`DXmax' , 0.001)) & ///
 			(round(`lci', 0.001) >= round(`DXmin' , 0.001))  & ///
@@ -15558,6 +16144,13 @@ end
 		replace `es' = . if (round(`es', 0.001) > round(`DXmax' , 0.001)) & (`use' == 1 | `use' == 4) 
 
 		if "`smooth'" != "" {		
+			//model-based CIs beyond the axis: flagged before they are cut
+			tempvar smright smleft smkeyobs smkeymod
+			//upper limit missing (not estimable or too large): beyond the axis, as for the observed CIs
+			replace `modeluci' = `DXmax' + 1 if (`modellci' != .) & (`modeluci' == .) & (`use' == 1)
+			gen byte `smright' = (round(`modeluci', 0.001) > round(`DXmax' , 0.001)) & (`modeluci' != .) & (`modellci' != .) & (`use' == 1)
+			gen byte `smleft' = (round(`modellci', 0.001) < round(`DXmin' , 0.001)) & (`modeluci' != .) & (`modellci' != .) & (`use' == 1)
+			
 			replace `modellci' = `DXmin'  if (round(`modellci', 0.001) < round(`DXmin' , 0.001)) & (`use' == 1) 
 			replace `modeluci' = `DXmax'  if (round(`modeluci', 0.001) > round(`DXmax' , 0.001)) & (`modeluci' !=.) & (`use' == 1 ) 
 			
@@ -15565,6 +16158,15 @@ end
 			replace `modeluci' = . if (round(`modellci', 0.001) > round(`DXmax' , 0.001)) & (`modellci' !=. ) & (`use' == 1 )
 			replace `modeles' = . if (round(`modeles', 0.001) < round(`DXmin' , 0.001)) & (`use' == 1 ) 
 			replace `modeles' = . if (round(`modeles', 0.001) > round(`DXmax' , 0.001)) & (`use' == 1 )
+			
+			//middle of the CIs: zero-length lines under the CIs, to make the legend keys
+			gen `smkeyobs' = (`lci' + `uci')/2 if `use' == 1
+			gen `smkeymod' = (`modellci' + `modeluci')/2 if `use' == 1
+			//all CIs of a kind outside the axis: the key line sits under the arrow heads at the edge
+			count if `smkeyobs' != .
+			if r(N) == 0 replace `smkeyobs' = `offe'
+			count if `smkeymod' != .
+			if r(N) == 0 replace `smkeymod' = `smoffe'
 		}
 		
 		//Prediction for a new study: its own row under the summary ("Prediction (new study)"): a small hollow diamond at
@@ -15637,10 +16239,49 @@ end
 	
 	//Observed CI
 	local cicommand "(pcspike `id' `lci' `id' `uci' if `use' == 1 , `ciopts')"
-	if "`compabs'" != "" {
-			local cicommand1 "(pcspike `id' `lci' `id' `uci' if `use' == 1 & `groupvar'==1, `ciopts0')"
-			local cicommand2 "(pcspike `id' `lci' `id' `uci' if `use' == 1 & `groupvar'==2, `ciopts1')"
+	if `armci' {
+		local cicommand `"(pcspike `id' `lci' `id' `uci' if `use' == 1 & `groupvar'==1, `ciopts0') (pcspike `id' `lci' `id' `uci' if `use' == 1 & `groupvar'==2, `ciopts1')"'
 	} 
+	
+	//Arrows (CI beyond the axis)
+	local arrowcommand
+	local arrowsets = cond(`armarrow', "0 1", "all")
+	foreach k of local arrowsets {
+		local arrowif
+		local arrowk `"`arrowopts'"'
+		if "`k'" != "all" {
+			local arrowif "& `groupvar' == `=`k' + 1'"
+			local arrowk `"`arrowopts`k''"'
+		}
+		local arrowcommand `"`arrowcommand' (pcarrow `id' `uci' `id' `lci' if `leftarrow' == 1 & `use' == 1 `arrowif', `arrowk')"'
+		local arrowcommand `"`arrowcommand' (pcarrow `id' `lci' `id' `uci' if `rightarrow' == 1 & `use' == 1 `arrowif', `arrowk')"'
+		local arrowcommand `"`arrowcommand' (pcbarrow `id' `lci' `id' `uci' if `biarrow' == 1 & `use' == 1 `arrowif', `arrowk')"'
+		local arrowcommand `"`arrowcommand' (pcarrow `id' `offs' `id' `offe' if `offs' != . `arrowif', `arrowk')"'
+	}
+	
+	//Arrows of the model-based CIs: in the colour of their line (arms in abs), smaller than those of the observed CIs;
+	//what is given in arrowopts() comes last and is used
+	if "`smooth'" != "" {
+		local smsets = cond("`compabs'" != "", "1 2", "0")
+		foreach k of local smsets {
+			local smif
+			local smcol "0 0 0"
+			if `k' > 0 local smif "& `groupvar' == `k'"
+			if `k' == 1 local smcol "40 40 85"
+			if `k' == 2 local smcol "163 100 249"
+			local smarrow `"msize(small) mcolor("`smcol'") `userarrow' lstyle(none)"'
+			local arrowcommand `"`arrowcommand' (pcarrow `id' `modeluci' `id' `modellci' if `smleft' == 1 & `smright' == 0 `smif', `smarrow')"'
+			local arrowcommand `"`arrowcommand' (pcarrow `id' `modellci' `id' `modeluci' if `smright' == 1 & `smleft' == 0 `smif', `smarrow')"'
+			local arrowcommand `"`arrowcommand' (pcbarrow `id' `modellci' `id' `modeluci' if `smright' == 1 & `smleft' == 1 `smif', `smarrow')"'
+			local arrowcommand `"`arrowcommand' (pcarrow `id' `smoffs' `id' `smoffe' if `smoffs' != . `smif', `smarrow')"'
+		}
+	}
+	
+	//Points
+	local pointcommand `"(scatter `id' `es' if `use' == 1, `pointopts')"'
+	if `armpoint' {
+		local pointcommand `"(scatter `id' `es' if `use' == 1 & `groupvar' == 1, `pointopts0') (scatter `id' `es' if `use' == 1 & `groupvar' == 2, `pointopts1')"'
+	}
 	
 	//Diamonds
 	if "`compabs'" != "" {
@@ -15676,6 +16317,25 @@ end
 	else {
 		local legendoff "legend(off)"
 	}
+	//smooth: observed CI (thick line) and model-based CI (thin line). In abs the model-based CIs carry the arm colours.
+	//The keys are the first plots: in abs 1 and 2 are the arms, 3 the observed CI; otherwise 1 observed, 2 model-based
+	local legendkeys
+	if "`smooth'" != "" {
+		qui count if `use' == 1 & `smkeyobs' < .
+		local hasobs = r(N) > 0
+		qui count if `use' == 1 & `smkeymod' < .
+		if `hasobs' & r(N) > 0 {
+			local legendkeys `"(pcspike `id' `smkeyobs' `id' `smkeyobs' if `use' == 1, `ciopts')"'
+			if "`compabs'" != "" {
+				local legendon `"legend(order(3 "Observed (`level'% CI)" 1 "Model-based (`level'% CI), `groupvar' = `lab0'" 2 "Model-based (`level'% CI), `groupvar' = `lab1'") bmargin(zero) size(`texts') cols(3) ring(2) position(5))"'
+			}
+			else {
+				local legendoff
+				local legendkeys `"`legendkeys' (pcspike `id' `smkeymod' `id' `smkeymod' if `use' == 1, `smoothciopts')"'
+				local legendon `"legend(order(1 "Observed (`level'% CI)" 2 "Model-based (`level'% CI)") bmargin(zero) size(`texts') cols(2) ring(2) position(5))"'
+			}
+		}
+	}
 	
 	//Give name if none
 	if "`type'" == "fplot" {
@@ -15697,6 +16357,7 @@ end
 	twoway
 		/* Draw diamond to make it to construct the legend*/
 		`diamondcommand11' `diamondcommand21'
+		`legendkeys'
 		
 		`xlineCommand' `xaxis' `xaxistitle' 
 		`ticksx' `xaxislabels' 
@@ -15708,6 +16369,9 @@ end
 		/*RIGHT COLUMN VARIABLES */	 	
 		`rcolCommands1' `rcolCommands2' `rcolCommands3' `rcolCommands4'  `rcolCommands5'  `rcolCommands6' 
 		`rcolCommands7' `rcolCommands8' `rcolCommands9' `rcolCommands10' `rcolCommands11' `rcolCommands12' 
+		
+		/*TWO-ROW COLUMN HEADINGS */
+		`headCommands'
 		
 		/*PLOT BOXES AND PUT ALL THE GRAPH OPTIONS IN THERE */ 
 		(scatter `id' `xboxcenter' `iw' if `use' == 1, 
@@ -15727,9 +16391,7 @@ end
 		`smoothcommands1'	`smoothcommands10' `smoothcommands11' `smoothcommands2' `smoothcommands21' `smoothcommands20'	
 		
 		/*ARROWS */
-		(pcarrow `id' `uci' `id' `lci' if `leftarrow' == 1 &  `use' == 1 , `arrowopts')	
-		(pcarrow `id' `lci' `id' `uci' if `rightarrow' == 1 &  `use' == 1, `arrowopts')	
-		(pcbarrow `id' `lci' `id' `uci' if `biarrow' == 1 &  `use' == 1, `arrowopts')
+		`arrowcommand'
 		
 		/*DIAMONDS FOR SUMMARY ESTIMATES  */
 		`diamondcommand1' `diamondcommand11' `diamondcommand21'
@@ -15741,14 +16403,14 @@ end
 		`predcommand1' `predcommand2'
 		
 		/*POINTS */
-		(scatter `id' `es' if `use' == 1 , `pointopts')
+		`pointcommand'
 		
 		/*overall & sublines*/	
 		`overallCommand' `sublineCommand'
 		
 		,
 		/*OTHER OPTIONS*/	
-		`plotopts' `legendon' `plotname' 
+		`legendon' `plotopts' `plotname' 
 		;
 		#delimit cr	
 		
@@ -15971,10 +16633,7 @@ program define ipd_check, rclass
 		di as error "ipd currently only supports link(logit)"
 		exit 198
 	}
-	if c(stata_version) < 16 {
-		di as error "ipd requires Stata 16 or later"
-		exit 198
-	}
+	//ipd: every Stata from 14 (tested in 14, 17 and 19; before 16.12.2026 limited to 16+)
 
 	if "`by'" != "" {
 		cap bys `studyid' (`by') : assert `by'[1] == `by'[_N]
@@ -16019,7 +16678,8 @@ program define ipd_check, rclass
 			cap assert `v' == round(`v') if !missing(`v')
 			if _rc == 0 {
 				qui levelsof `v', local(fvlev)
-				if r(r) <= 5 di as txt "NOTE: `v' has `r(r)' integer values and no value label: treated as continuous; use i.`v' if it is categorical"
+				local fvnlev : word count `fvlev'
+				if `fvnlev' <= 5 di as txt "NOTE: `v' has `fvnlev' integer values and no value label: treated as continuous; use i.`v' if it is categorical"
 			}
 			global metapreg_fvnoted "$metapreg_fvnoted `v'"
 		}
@@ -16559,6 +17219,7 @@ program define ipd_display
 			foreach v of local firsts {
 				local ++j
 				tempvar cf`j'
+				local firstlab`j' : variable label `v'
 				local firstpart "`firstpart' `cf`j''=`v'"
 			}
 		}
@@ -16571,6 +17232,8 @@ program define ipd_display
 		foreach v of local firsts {
 			local ++j
 			rename `cf`j'' `v'
+			//collapse relabels it "(first) ...": its own label back
+			label var `v' `"`firstlab`j''"'
 		}
 		//categorical covariates varying within a reporting row: kept as variables (later steps expect the
 		//regressors), but without a value - they have no single value per study arm
@@ -16969,7 +17632,19 @@ program define ipd_bernoulli, rclass
 		local byvars : list uniq byvars
 		ipd_keepfirst, byvars(`byvars') keep(`keep')
 		local keepfirst "`r(first)'"
+		//collapse relabels the kept variables "(first) ...": put their own labels back
+		local keepvars : subinstr local keepfirst "(first)" "", word
+		local k = 0
+		foreach v of local keepvars {
+			local ++k
+			local keeplab`k' : variable label `v'
+		}
 		qui collapse (sum) Events = `y' (count) Total = `y' `keepfirst', by(`byvars')
+		local k = 0
+		foreach v of local keepvars {
+			local ++k
+			label var `v' `"`keeplab`k''"'
+		}
 		label var Events "Events"
 		label var Total "Total"
 		return local varlist "Events Total `newcovars'"
@@ -17003,7 +17678,19 @@ program define ipd_collapse, rclass
 	local byvars : list uniq byvars
 	ipd_keepfirst, byvars(`byvars') keep(`keep')
 	local keepfirst "`r(first)'"
+	//collapse relabels the kept variables "(first) ...": put their own labels back
+	local keepvars : subinstr local keepfirst "(first)" "", word
+	local k = 0
+	foreach v of local keepvars {
+		local ++k
+		local keeplab`k' : variable label `v'
+	}
 	collapse (sum) Events = `y' (count) Total = `y' `keepfirst', by(`byvars')
+	local k = 0
+	foreach v of local keepvars {
+		local ++k
+		label var `v' `"`keeplab`k''"'
+	}
 	label var Events "Events"
 	label var Total "Total"
 

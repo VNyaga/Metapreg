@@ -487,3 +487,22 @@ program define metapreg_example_three_one
 	di _n as txt "Truth: within OR 1.65 per 5 years (risk increases with age); between OR 0.37 per 5 years of study mean age"
 	restore
 end
+
+//3.2 Exact odds ratio: conditioned on the study or pooled
+program define metapreg_example_three_two
+	preserve
+	foreach d in bender2018fig2 nissen2007 {
+		if "`d'" == "bender2018fig2" di _n as txt "(a) Bender et al. 2018: the same allocation ratio in every study, the choice does not matter"
+		else di _n as txt "(b) Nissen and Wolski 2007: risk and allocation ratio differ between the trials, the choice matters"
+		use "https://github.com/VNyaga/Metapreg/blob/master/Build/`d'.dta?raw=1", clear
+		
+		di _n as txt "Conditioned on the study"
+		di ". metapreg event total treatment, studyid(study) design(comparative) model(hexact) sumtable(or) nograph noitable"
+		metapreg event total treatment, studyid(study) design(comparative) model(hexact) sumtable(or) nograph noitable
+		
+		di _n as txt "Arms pooled over the studies"
+		di ". metapreg event total treatment, studyid(study) design(comparative) model(hexact, pooled) sumtable(or) nograph noitable"
+		metapreg event total treatment, studyid(study) design(comparative) model(hexact, pooled) sumtable(or) nograph noitable
+	}
+	restore
+end

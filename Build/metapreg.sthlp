@@ -195,18 +195,26 @@ for the individuals studies i.e {it:icitype} and/or the confidence/credible inte
 
 {synopt :{opt down:load(pathdir)}}specify the location where a copy of data used to plot the forest plot should be stored {p_end}
 
-{synopt :{opt sm:ooth}}requests the display of study-specific model-based (smoothed) estimates; see {help metapreg##studyrows:Study rows}{p_end}
+{synopt :{opt sm:ooth}}requests the display of study-specific model-based (smoothed) estimates; 
+see {help metapreg##studyrows:Study rows}. In the plot the thick line is the observed and the thin line the model-based confidence 
+interval, as shown in the legend; intervals beyond the x-axis end in an arrow.{p_end}
 
 {synoptline}
 {syntab:Tables}
 {synoptline}
 {synopt :{opt noita:ble}}suppresses the table with the study-specific estimates{p_end}
 
+{synopt :{opt nohea:der}}suppresses the model description (model, base levels, number of observations and groups, excluded observations) above the tables. Notes and warnings about the fit are still shown{p_end}
+
+{synopt :{opt nohet}}suppresses the test of heterogeneity and the latent-scale variance partition; with {cmd:sumtable(none)} also the table of within- and between-study effects ({opt ipd}){p_end}
+
 {synopt :{opt gof}} requests for the display the goodfness of fit statistics; Akaike information, Bayesian information criterion, or the Deviance information criterion in the bayeisan framework.{p_end}
 {pmore}
 
 {synopt :{opth sumt:able(metapreg##sumtable:metric)}}specifies which metric tables to display. The {it:metric} table(s) to display is one or more of the following; {cmd:none}, {cmd:logit}, {cmd:abs}, {cmd:rd}, {cmd:rr}, {cmd:lrr}, {cmd:or}, {cmd:lor}, {cmd:all}. 
-By default {cmd:all} the summary tables are displayed{p_end}
+With the prefix {cmd:con} ({cmd:conabs}, {cmd:conrd}, {cmd:conrr}, {cmd:conlrr}, {cmd:conor}, {cmd:conlor}) only the conditional summary is displayed, 
+with the prefix {cmd:pop} ({cmd:popabs}, {cmd:poprd}, {cmd:poprr}, {cmd:poplrr}, {cmd:popor}, {cmd:poplor}) only the population-averaged summary. 
+By default the tables of {cmd:all} are displayed{p_end}
 
 {synoptline}
 {syntab:Forest|Catterpillar plot}
@@ -250,6 +258,10 @@ if this is not defined.
 {synopt :{opth rc:ols(varlist)}}specifies additional columns to the right of the plot. The columns are labelled with the variable label, or the variable name 
 if this is not defined.{p_end}
 
+{synopt :}In the comparative design, a variable in {opt lcols()} or {opt rcols()} that differs between the arms is shown in 
+two columns under a two-row heading: the variable (e.g. Total), centred over the two arms (e.g. No and Yes). The heading is the 
+variable label, or the variable name if there is no label or it is wider than the two columns.{p_end}
+
 {synopt :}With {opt ipd}, {opt lcols()}, {opt rcols()} and {opt sortby()} also take computed columns 
 {it:newname}{cmd:=}{it:fn}{cmd:(}{it:varname}{cmd:)}, e.g. {cmd:lcols(n=count(dvt) events=total(dvt) age=mean(age))}; 
 see {help metapreg##ipdcols:IPD columns}.{p_end}
@@ -272,6 +284,9 @@ See {help scatter##marker_options:marker_options} for the relevant options. e.g 
 
 {synopt :{opth cio:pts(scatter##connect_options:connect_options)}}controls the appearance of confidence intervals for studies. 
 See {help scatter##connect_options:connect_options} for the relevant options.
+
+{synopt :{opth arr:owopts(scatter##marker_options:marker_options)}} controls the arrow heads of the confidence intervals that 
+extend beyond the x-axis or lie entirely outside it, e.g. {cmd:arrowopts(mcolor(red))}. Line and connect options are not allowed.
 
 {synopt :{opth ol:ineopts(scatter##connect_options:connect_options)}} controls the overall estimates line. 
 See {help scatter##connect_options:connect_options} for the relevant options.
@@ -381,7 +396,8 @@ Usage example {cmd:design(comparative, cov(independent) coding(indicator))}.
 {pmore}
 {cmd: inference(frequentist)} Frequentist statistics represent the frequency of outcomes under long sequences of hypothetical trials.
 In this approach, maximum likelihood estimation is used to obtain the model parameters. 
-{helpb meqrlogit} or {helpb melogit} is used for the random-effects model and {helpb binreg} for the fixed-effects model. 
+{helpb melogit} is used for the random-effects model and {helpb binreg} for the fixed-effects model. 
+When {cmd:melogit} cannot fit the model with its default integration method, the Laplace approximation is used instead. 
 After fitting a random-effects, the posterior distributions are simulated 
 to propagate uncertainity about the estimates({help metapreg##GH2007:Gelman and Hill 2006}). 
 
@@ -446,10 +462,34 @@ reflecting an assumption of equal probability of success of event and no-event.
 {opt model(type, modelopts)} specifies the type of model to fit. {it:type} is either {cmd:fixed}, {cmd:random}, {cmd:mixed}, {cmd:hexact}, or {cmd:crbetabin}. 
 
 {pmore}
-{cmd:model(hexact)} uses the exact binomial distribution. The model assumes that the studies are homogeneous. In {cmd:comparative} studies, the option instructs the 
-program to perform exact logistic regression. This option is only feasible in the {cmd:frequentist} estimation approach. 
-In a meta-analysis of rare events with few studies, the exact logistic regression model may provide 
-more accurate inferences than the standard maximum-likelihood-based logistic regression estimator. 
+{cmd:model(hexact)} uses the exact binomial distribution. The model assumes no between-study variance. It is only available in the 
+{cmd:frequentist} estimation approach. The exact summary proportions are those of the studies pooled together. With a categorical 
+covariate the odds ratio comes from exact logistic regression; in a meta-analysis of rare events with few studies it may provide more 
+accurate inferences than maximum likelihood. The estimates are those of {help exlogistic}, but computed directly on the log scale, which also works for 
+large datasets. {cmd:model(hexact, exlogistic)} uses {cmd:exlogistic} itself, and can be combined with {cmd:pooled} (see below). It suits small 
+datasets: with many patients and events {cmd:exlogistic} stops with "frequency counter overflowed" (r(459)), as in the 42 trials of example 3.2, 
+and more memory does not help. For other errors its memory can be raised with, for example, {cmd:model(hexact, exlogistic memory(500m))}. If all events are in one arm, the median unbiased estimate is given, without a standard error. In {cmd:design(comparative)} there are two versions of the exact odds ratio:{p_end}
+
+{pmore2}
+{cmd:model(hexact)}, the default: {bf:conditioned on the study}. The arms are compared within each study. Every study keeps its own baseline risk 
+and all studies share one common odds ratio (the product of one non-central hypergeometric likelihood per study). Studies with no events in both 
+arms (double-zero), or with events only, carry no information on this odds ratio and do not contribute.{p_end}
+
+{pmore2}
+{cmd:model(hexact, pooled)}: {bf:arms pooled over the studies}. The arms are added up over the studies and compared as if they came from one study, 
+which assumes the same baseline risk in every study. Double-zero studies contribute, through their denominators.{p_end}
+
+{pmore}
+The two agree when the allocation ratio (treated to controls) is about the same in every study, or when the baseline risk is. When {it:both} differ
+between studies, the pooled odds ratio mixes the treatment effect with differences between the studies, and can even point the other way 
+(Simpson's paradox). Prefer the default; {help metapreg##example_three_two:example 3.2} shows a meta-analysis in which the choice does not matter 
+and one in which it does. In the general design the levels of a covariate are always compared with the studies pooled.{p_end}
+
+{pmore}
+The method is exact conditional inference for a common odds ratio. Its limits: it compares two levels at a time (the two arms, or in the general 
+design each level with the base level); other covariates in the model are not adjusted for; and it does not estimate between-study heterogeneity, so 
+that the interval is too narrow when the odds ratio differs between studies. Use {cmd:model(random)}, with {cmd:inference(bayesian)} for sparse data, 
+when covariates or heterogeneity matter.{p_end}
 
 {pmore}
 {cmd:model(fixed)} fits a fixed-effects regression model to the data. The model assumes absence of between-study variability.
@@ -656,37 +696,35 @@ the two arms; {opt split()} lets you leave it undivided.{p_end}
 {dlgtab:Summary Tables}
 {synoptline}
 {pmore}
-{opt sumtable(rr)} requests that the summary proportion ratios in a table. This options is applicable whenever there are categorical covariates in the model.
+Several words can be combined, e.g. {cmd:sumtable(poprr poprd)}. The tables of ratios and differences need a categorical covariate in the model.{p_end}
 
 {pmore}
-{opt sumtable(lrr)} requests that the summary log proportion ratios in a table. This options is applicable whenever there are categorical covariates in the model.
+{opt sumtable(logit)} displays the conditional log-odds summary estimates{p_end}
 
 {pmore}
-{opt sumtable(or)} requests that the summary odds ratios in a table. This options is applicable whenever there are categorical covariates in the model.
+{opt sumtable(abs)} displays the conditional and the population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary proportions; {cmd:conabs} only the conditional, {cmd:popabs} only the population-averaged.{p_end}
 
 {pmore}
-{opt sumtable(lor)} requests that the summary log odds ratios in a table. This options is applicable whenever there are categorical covariates in the model.
+{opt sumtable(rd)} displays the conditional and the population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary proportion differences; {cmd:conrd} only the conditional, {cmd:poprd} only the population-averaged.{p_end}
 
 {pmore}
-{opt sumtable(logit)}requests the display of the marginal/conditional log-odds summary estimates in a table{p_end}
+{opt sumtable(rr)} displays the conditional and the population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary proportion ratios; {cmd:conrr} only the conditional, {cmd:poprr} only the population-averaged.{p_end}
 
 {pmore}
-{opt sumtable(abs)}requests the display of the marginal/conditional and population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary proportions in a table{p_end}
+{opt sumtable(lrr)} displays the conditional and the population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary log proportion ratios; {cmd:conlrr} only the conditional, {cmd:poplrr} only the population-averaged.{p_end}
 
 {pmore}
-{opt sumtable(rr)}requests the display of the marginal/conditional and population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary proportion ratios in a table. 
-This options is relevant whenever there are categorical covariates in the model.{p_end}
+{opt sumtable(or)} displays the conditional and the population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary odds ratios; {cmd:conor} only the conditional, {cmd:popor} only the population-averaged.{p_end}
 
 {pmore}
-{opt sumtable(rd)}requests the display of the marginal/conditional and population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary proportion differences in a table.
-This options is relevant whenever there are categorical covariates in the model.{p_end}
+{opt sumtable(lor)} displays the conditional and the population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary log odds ratios; {cmd:conlor} only the conditional, {cmd:poplor} only the population-averaged.{p_end}
 
 {pmore}
-{opt sumtable(or)}requests the display of the marginal/conditional and population-averaged ({help metapreg##Pavlou_etal2015: Pavlou et al.(2015)}) summary odds ratios in a table. 
-This options is relevant whenever there are categorical covariates in the model.{p_end}
+The conditional log ratios are those behind the ratios: the SE, the test and the p-value are the same as in the {cmd:rr} and {cmd:or} tables.
+With {cmd:inference(bayesian)} the conditional log ratios are given as the posterior median with equal-tailed limits.{p_end}
 
 {pmore}
-{opt sumtable(none)}requests the suppression of the summary tables{p_end}
+{opt sumtable(none)} requests the suppression of the summary tables{p_end}
 
 {pmore}
 {bf:Conditional and population-averaged summaries.} The two tables answer different questions.
@@ -708,7 +746,7 @@ meta-analysis) and the summary of the included studies for the risk or effect av
 A large gap between the two reflects heterogeneity, not an error.{p_end}
 
 {pmore}
-{opt sumtable(all)}requests for all summary tables{p_end}
+{opt sumtable(all)} displays the tables of {cmd:logit}, {cmd:abs}, {cmd:rd}, {cmd:rr} and {cmd:or}; add {cmd:lrr} or {cmd:lor} for the log ratios, e.g. {cmd:sumtable(all lor)}{p_end}
 
 {dlgtab:Plotted Metric}
 {synoptline}
@@ -808,7 +846,7 @@ options can be changed in a replay without refitting: {opt outplot()}, {opt sumt
 
 {opt prediction} (Bayesian: only if the run had it), {opt lcols()}, {opt rcols()}, {opt sortby()}, {opt xlabel()}, 
 
-{opt nowt}, {opt nobox}, {opt betweenpct()}, the graph options. Options that change the model (covariates, 
+{opt nowt}, {opt nobox}, {opt nohet}, {opt betweenpct()}, the graph options. Options that change the model (covariates, 
 
 {opt model()}, {opt design()}, {opt by()}, {opt stratify}, {opt inference()}, {opt link()}, {opt level()}, {opt nsims()}) 
 
@@ -1868,7 +1906,7 @@ Total {c |} a + c {space 5} b + d  {space 4}{c |} a + b + c + d
 
 
 {marker example_three_one}{...}
-{cmd : 3. Individual participant data}
+{cmd : 3. New in version 5}
 {synoptline}
 
 {pmore}
@@ -1952,6 +1990,61 @@ does not prove that the two are equal, but it does not argue against the undivid
 
 {pmore}
 {it:({stata "metapreg_examples metapreg_example_three_one":click to run})}
+
+
+{marker example_three_two}{...}
+{synoptline}
+{pmore}
+{cmd : 3.2 Exact odds ratio: conditioned on the study or pooled}
+
+{pmore}
+{bf:(a) The choice does not matter.} In the three studies of {help metapreg##BENDER2018:Bender et al. (2018)} the risk in the control group goes 
+from 4% to 14%, but every study has about two treated patients per control (1.8, 2.1 and 2.0). Each study therefore has the same weight in both
+pooled arms, and adding up the arms does not distort the comparison.{p_end}
+
+{pmore2}
+{stata "use https://github.com/VNyaga/Metapreg/blob/master/Build/bender2018fig2.dta?raw=1, clear":. use https://github.com/VNyaga/Metapreg/blob/master/Build/bender2018fig2.dta?raw=1, clear}
+{p_end}
+{pmore2}
+{cmd:. metapreg event total treatment, studyid(study) design(comparative) model(hexact) sumtable(or) nograph noitable}{p_end}
+{pmore2}
+{cmd:. metapreg event total treatment, studyid(study) design(comparative) model(hexact, pooled) sumtable(or) nograph noitable}{p_end}
+
+{pmore2}
+{res:Conditioned on the study: OR 3.31 (2.11-5.34)    Pooled: OR 3.32 (2.12-5.35)}{p_end}
+
+{pmore}
+{bf:(b) The choice matters.} {help metapreg##NW2007:Nissen and Wolski (2007)} compared the risk of myocardial infarction with rosiglitazone and with
+control treatments in 42 trials. Both the risk and the allocation differ between the trials:{p_end}
+
+{p2colset 13 34 36 2}{...}
+{p2col:Trials}Rosiglitazone{space 12}Control{p_end}
+{p2col:ADOPT}27/1456  (1.85%){space 9}41/2895 (1.42%){p_end}
+{p2col:DREAM}15/2635  (0.57%){space 9} 9/2634 (0.34%){p_end}
+{p2col:Other 40 trials}44/11465 (0.38%){space 9}22/6748 (0.33%){p_end}
+{p2col:All, added up}86/15556 (0.55%){space 9}72/12277 (0.59%){p_end}
+{p2colreset}{...}
+
+{pmore2}
+{stata "use https://github.com/VNyaga/Metapreg/blob/master/Build/nissen2007.dta?raw=1, clear":. use https://github.com/VNyaga/Metapreg/blob/master/Build/nissen2007.dta?raw=1, clear}
+{p_end}
+{pmore2}
+{cmd:. metapreg event total treatment, studyid(study) design(comparative) model(hexact) sumtable(or) nograph noitable}{p_end}
+{pmore2}
+{cmd:. metapreg event total treatment, studyid(study) design(comparative) model(hexact, pooled) sumtable(or) nograph noitable}{p_end}
+
+{pmore2}
+{res:Conditioned on the study: OR 1.43 (1.02-2.01)    Pooled: OR 0.94 (0.68-1.31)}{p_end}
+
+{pmore}
+In each of the three rows the risk is higher with rosiglitazone, but in the total it is lower. ADOPT has by far the highest risk and two 
+controls per treated patient, while most other trials have more treated patients than controls. ADOPT thus supplies 24% of all controls but 
+only 9% of all patients on rosiglitazone, and raises the risk of the pooled control arm. This is Simpson's paradox, described for these data by 
+{help metapreg##RS2008:Rucker and Schumacher (2008)}. Conditioning on the study compares the patients within each trial, and avoids it. 
+Both versions assume one common odds ratio; the example illustrates the method and is not an assessment of the drug.{p_end}
+
+{pmore}
+{it:({stata "metapreg_examples metapreg_example_three_two":click to run})}
 
 
 {marker results}{...}
@@ -2128,6 +2221,16 @@ Bender, R., et al. (2018) Methods for evidence synthesis in the case of very few
 {marker HEMKENS2016}{...}
 {phang}
 Hemkens, L.G, et al. (2016) Colchicine for prevention of cardiovascular events. {it:Cochrane Database of Systematic Reviews} Issue 1. Art. No.: CD011047
+
+{marker NW2007}{...}
+{phang}
+Nissen, S. E., and K. Wolski. 2007. Effect of rosiglitazone on the risk of myocardial infarction and death from cardiovascular causes. 
+{it:New England Journal of Medicine} 356: 2457-2471.
+
+{marker RS2008}{...}
+{phang}
+Rucker, G., and M. Schumacher. 2008. Simpson's paradox visualized: The example of the rosiglitazone meta-analysis. 
+{it:BMC Medical Research Methodology} 8: 34.
 
 {marker BP2003}{...}
 {phang}

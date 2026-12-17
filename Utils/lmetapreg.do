@@ -4,6 +4,14 @@ Creator:	Victoria N Nyaga
 Date: 19th October 2018
 Purpose:	Facilitate maintanance of mata functions in lmetaprop.mlib.
 			These functions are used in metapreg.
+
+NOTE:	THE LIBRARY THAT IS SHIPPED (Build\lmetapreg.mlib) SHOULD ALWAYS BE BUILT IN STATA 14.
+		A library built in a newer Stata is ignored by the older ones ("too new to be run by this version of Stata")
+		and metapreg then fails there; a library built in Stata 14 works in every later version.
+		After every change of this file, in Stata 14:
+			do C:\DATA\WIV\Projects\GitHub\Metapreg\Utils\buildlib14.do
+		and commit Build\lmetapreg.mlib. Running this file itself only builds the library in the PLUS folder of this
+		computer (see cd below), for tests: do not copy that one to Build.
 */
 
 cd "C:\ado\plus\l"
@@ -1390,6 +1398,129 @@ void metapreg_stdrow(string scalar an, string scalar bn, string scalar m, real s
 	M[r, 6] = n
 	if (cols(M) > 6) M[|r, 7 \ r, cols(M)|] = J(1, cols(M) - 6, .)
 	st_replacematrix(mn, M)
+}
+
+//************************************************************************ 16.12.2026: exact odds ratio of two arms
+//version of the library: metapreg.ado checks it at the start (change both when metapreg.ado needs a new function)
+real scalar metapreg_libversion()
+{
+	return(20261216)
+}
+
+//log(a # b): distribution of the sum of two independent counts, on the log scale
+real colvector metapreg_logconv(real colvector a0, real colvector b0)
+{
+	real colvector a, b, R, u, v, m
+	real scalar j, na
+	if (rows(a0) >= rows(b0)) {
+		a = a0
+		b = b0
+	}
+	else {
+		a = b0
+		b = a0
+	}
+	na = rows(a)
+	R = J(na + rows(b) - 1, 1, -1e300)
+	for (j = 1; j <= rows(b); j++) {
+		u = R[|j \ j + na - 1|]
+		v = a :+ b[j]
+		m = u :* (u :> v) + v :* (u :<= v)
+		R[|j \ j + na - 1|] = m + ln(exp(u - m) + exp(v - m))
+	}
+	return(R :- max(R))
+}
+
+//probabilities of the counts k at log odds ratio b
+real colvector metapreg_exactp(real colvector L, real colvector k, real scalar b)
+{
+	real colvector w
+	w = L + k :* b
+	w = exp(w :- max(w))
+	return(w :/ sum(w))
+}
+
+//log odds ratio at which: type 0 E(T) = target; type 1 P(T >= t) = target; type 2 P(T <= t) = target (bisection)
+real scalar metapreg_exactroot(real colvector L, real colvector k, real scalar t, real scalar type, real scalar target)
+{
+	real scalar lo, hi, mid, f, i
+	real colvector p
+	lo = -50
+	hi = 50
+	for (i = 1; i <= 80; i++) {
+		mid = (lo + hi)/2
+		p = metapreg_exactp(L, k, mid)
+		if (type == 0) f = sum(p :* k) - target
+		else if (type == 1) f = sum(p :* (k :>= t)) - target
+		else f = target - sum(p :* (k :<= t))
+		if (f > 0) hi = mid
+		else lo = mid
+	}
+	return((lo + hi)/2)
+}
+
+//Exact (conditional) odds ratio of the higher against the lower value of xv. Given the events per study the number of
+//events in one arm is hypergeometric; the sum over the studies is their convolution. gv: conditioned on this group
+//(study); "": all rows pooled into one 2x2 table. Same estimates and limits as exlogistic (conditional ML; median
+//unbiased estimate if all events are in one arm; limits: twice the one-sided tail); on the log scale, so no overflow.
+//Output 1x4: estimate, SE, lower, upper: orn = odds ratio, lorn = log odds ratio. No information: missing.
+void metapreg_exactor(string scalar yv, string scalar nv, string scalar xv, string scalar gv, string scalar tv,
+	real scalar level, string scalar orn, string scalar lorn)
+{
+	real matrix D, s
+	real colvector G, gs, ok, L, l, r, k, p, h
+	real scalar i, xhi, a, n1, n0, m, lo, hi, t, k0, kmax, b, se, ll, ul, al
+	
+	st_matrix(orn, J(1, 4, .))
+	st_matrix(lorn, J(1, 4, .))
+	D = st_data(., (yv, nv, xv), tv)
+	if (rows(D) == 0) return
+	if (gv == "") G = J(rows(D), 1, 1)
+	else G = st_data(., gv, tv)
+	ok = (rowmissing(D) :== 0)
+	if (sum(ok) == 0) return
+	D = select(D, ok)
+	G = select(G, ok)
+	xhi = max(D[., 3])
+	if (min(D[., 3]) == xhi) return
+	gs = uniqrows(G)
+	L = J(1, 1, 0)
+	t = 0
+	k0 = 0
+	for (i = 1; i <= rows(gs); i++) {
+		s = select(D, G :== gs[i])
+		h = (s[., 3] :== xhi)
+		a = sum(s[., 1] :* h)
+		n1 = sum(s[., 2] :* h)
+		m = sum(s[., 1])
+		n0 = sum(s[., 2]) - n1
+		lo = max((0, m - n0))
+		hi = min((m, n1))
+		t = t + a
+		k0 = k0 + lo
+		if (hi <= lo) continue
+		r = lo :+ (0::(hi - lo))
+		l = -lnfactorial(r) - lnfactorial(n1 :- r) - lnfactorial(m :- r) - lnfactorial((n0 - m) :+ r)
+		L = metapreg_logconv(L, l :- max(l))
+	}
+	if (rows(L) == 1) return
+	k = k0 :+ (0::(rows(L) - 1))
+	kmax = k[rows(k)]
+	al = (100 - level)/200
+	se = .
+	if (t == k0) b = metapreg_exactroot(L, k, t, 2, .5)
+	else if (t == kmax) b = metapreg_exactroot(L, k, t, 1, .5)
+	else {
+		b = metapreg_exactroot(L, k, t, 0, t)
+		p = metapreg_exactp(L, k, b)
+		se = 1/sqrt(sum(p :* (k :- t):^2))
+	}
+	ll = .
+	ul = .
+	if (t > k0) ll = metapreg_exactroot(L, k, t, 1, al)
+	if (t < kmax) ul = metapreg_exactroot(L, k, t, 2, al)
+	st_matrix(lorn, (b, se, ll, ul))
+	st_matrix(orn, (exp(b), exp(b)*se, (ll == . ? 0 : exp(ll)), exp(ul)))
 }
 
 	mata mlib add lmetapreg *()
